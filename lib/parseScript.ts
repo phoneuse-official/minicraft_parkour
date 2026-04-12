@@ -1,6 +1,5 @@
-// lib/parseScript.ts
-import { getCharacter, listCharacterNames } from "@/config/characters";
-import type { ParsedSegment } from "./types";
+import { getCharacter } from "@/config/characters";
+import type { InputSegment } from "./types";
 
 export class ScriptParseError extends Error {
   constructor(
@@ -8,83 +7,97 @@ export class ScriptParseError extends Error {
     public rawLine: string,
     message: string,
   ) {
-    super(`Line ${lineNumber}: ${message} — "${rawLine}"`);
+    super(`Line ${lineNumber}: ${message} - "${rawLine}"`);
     this.name = "ScriptParseError";
   }
 }
 
+function extractManualHighlights(text: string): {
+  cleanedText: string;
+  phrases: string[];
+} {
+  const phrases: string[] = [];
+  const cleanedText = text.replace(/\{([^}]+)\}/g, (_full, phrase: string) => {
+    const trimmed = phrase.trim();
+    if (trimmed) {
+      phrases.push(trimmed);
+    }
+    return trimmed;
+  });
+
+  return {
+    cleanedText: cleanedText.trim(),
+    phrases,
+  };
+}
+
 /**
- * Parses a script into segments. Format per line:
+ * Lowercases and strips punctuation so that "beat!" matches "beat".
+ */
+export function normalizeForMatch(word: string): string {
+  return word.toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+/**
+ * Parses loose or structured script input. Supported per-line forms:
  *
  *   Name: text to speak
- *   Name: [filename.jpg] text to speak
+ *   Name: [image.jpg] text to speak
+ *   [image.jpg] text to speak
+ *   text to speak
  *
- * Blank lines are ignored. Lines that don't match throw ScriptParseError.
+ * Blank lines are ignored. Manual speaker / image / highlight markup is
+ * extracted, and the remaining fields can be inferred downstream.
  */
-export function parseScript(raw: string): ParsedSegment[] {
+export function parseScript(raw: string): InputSegment[] {
   const lines = raw.split(/\r?\n/);
-  const segments: ParsedSegment[] = [];
+  const segments: InputSegment[] = [];
 
-  // Matches "Name: " followed by optional "[filename] " followed by text.
-  // Group 1: speaker name (letters/digits/_/-)
-  // Group 2: optional broll filename (everything inside brackets)
-  // Group 3: the spoken text
-  const lineRegex = /^\s*([A-Za-z0-9_-]+)\s*:\s*(?:\[([^\]]+)\]\s*)?(.+?)\s*$/;
-
-  for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i];
-    if (rawLine.trim() === "") continue; // skip blanks
-
-    const match = lineRegex.exec(rawLine);
-    if (!match) {
-      throw new ScriptParseError(
-        i + 1,
-        rawLine,
-        `Expected format "Name: text" or "Name: [image.jpg] text"`,
-      );
+  for (let index = 0; index < lines.length; index++) {
+    const rawLine = lines[index];
+    const trimmedLine = rawLine.trim();
+    if (trimmedLine === "") {
+      continue;
     }
 
-    const [, rawName, brollRaw, text] = match;
-    const speaker = rawName.toLowerCase();
+    let workingText = trimmedLine;
+    let manualSpeaker: string | null = null;
+    let manualBroll: string | null = null;
 
-    if (!getCharacter(speaker)) {
-      throw new ScriptParseError(
-        i + 1,
-        rawLine,
-        `Unknown speaker "${rawName}". Known characters: ${listCharacterNames().join(", ")}`,
-      );
+    const speakerMatch = /^([A-Za-z0-9_-]+)\s*:\s*(.+)$/.exec(workingText);
+    if (speakerMatch) {
+      const speakerCandidate = speakerMatch[1].toLowerCase();
+      if (getCharacter(speakerCandidate)) {
+        manualSpeaker = speakerCandidate;
+        workingText = speakerMatch[2].trim();
+      }
     }
 
-    // Extract {keyword} highlights: strip the braces from the spoken text
-    // (so TTS doesn't say "brace"), and collect the words for later matching
-    // against Whisper's transcribed output.
-    const highlights: string[] = [];
-    const cleanedText = text
-      .trim()
-      .replace(/\{([^}]+)\}/g, (_full, phrase: string) => {
-        // A single {marker} can contain multiple words ("{galaxy brain}") —
-        // split on whitespace so each individual word can be highlighted.
-        for (const w of phrase.trim().split(/\s+/)) {
-          highlights.push(normalizeForMatch(w));
-        }
-        return phrase;
-      });
+    const brollMatch = /^\[([^\]]+)\]\s*(.*)$/.exec(workingText);
+    if (brollMatch) {
+      manualBroll = brollMatch[1].trim();
+      workingText = brollMatch[2].trim();
+    }
+
+    const { cleanedText, phrases } = extractManualHighlights(workingText);
+    if (cleanedText === "") {
+      throw new ScriptParseError(
+        index + 1,
+        rawLine,
+        "Each non-empty line must contain spoken text after any overrides",
+      );
+    }
 
     segments.push({
-      speaker,
+      id: `seg-${String(segments.length).padStart(3, "0")}`,
+      lineNumber: index + 1,
+      rawLine,
       text: cleanedText,
-      broll: brollRaw ? brollRaw.trim() : null,
-      highlights,
+      manualSpeaker,
+      manualBroll,
+      manualHighlightPhrases: phrases,
     });
   }
 
   return segments;
-}
-
-/**
- * Lowercases and strips common punctuation so that `"beat!"` in the script
- * matches `"beat"` from Whisper.
- */
-export function normalizeForMatch(word: string): string {
-  return word.toLowerCase().replace(/[.,!?;:"'\u2018\u2019\u201C\u201D]/g, "");
 }

@@ -17,6 +17,20 @@ export function toFrameSegments(
   const fps = resp.fps;
   const segments: FrameSegment[] = resp.segments.map((seg) => {
     const durationInFrames = Math.max(1, Math.round(seg.durationSec * fps));
+    const broll = seg.broll
+      ? (() => {
+          const startFrame = Math.max(0, Math.round(seg.broll.start * fps));
+          const endFrame = Math.min(
+            durationInFrames,
+            Math.max(startFrame + 1, Math.round(seg.broll.end * fps)),
+          );
+          return {
+            ...seg.broll,
+            startFrame,
+            endFrame,
+          };
+        })()
+      : null;
     const words = seg.words.map((w) => {
       const startFrame = Math.round(w.start * fps);
       const endFrame = Math.max(startFrame + 1, Math.round(w.end * fps));
@@ -28,10 +42,13 @@ export function toFrameSegments(
       };
     });
     return {
+      id: seg.id,
+      lineNumber: seg.lineNumber,
+      text: seg.text,
       speaker: seg.speaker,
       audioUrl: seg.audioUrl,
       durationInFrames,
-      broll: seg.broll,
+      broll,
       words,
     };
   });

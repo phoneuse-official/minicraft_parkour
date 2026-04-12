@@ -10,14 +10,12 @@ import { CaptionLayer } from "./CaptionLayer";
 export const MainComposition: React.FC<MainCompositionInputProps> = ({
   segments,
 }) => {
-  // Compute cumulative frame offsets so each segment's <Sequence> starts
-  // exactly when the previous one ends.
-  let cursor = 0;
-  const placedSegments = segments.map((seg) => {
-    const from = cursor;
-    cursor += seg.durationInFrames;
-    return { ...seg, from };
-  });
+  const placedSegments = segments.map((seg, index) => ({
+    ...seg,
+    from: segments
+      .slice(0, index)
+      .reduce((sum, current) => sum + current.durationInFrames, 0),
+  }));
 
   return (
     <AbsoluteFill style={{ backgroundColor: "black" }}>
@@ -33,7 +31,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
           name={`seg-${i}-${seg.speaker}`}
         >
           <AudioLayer audioUrl={seg.audioUrl} />
-          {seg.broll && <BRollLayer brollUrl={seg.broll} />}
+          {seg.broll && <BRollLayer broll={seg.broll} />}
           <CharacterLayer speaker={seg.speaker} />
           <CaptionLayer words={seg.words} />
         </Sequence>

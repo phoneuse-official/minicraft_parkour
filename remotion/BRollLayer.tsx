@@ -1,4 +1,3 @@
-// remotion/BRollLayer.tsx
 import {
   AbsoluteFill,
   Img,
@@ -7,23 +6,29 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
+import type { FrameBroll } from "@/lib/types";
 
 /**
- * Top-half B-roll image popup. Springs to full scale over the first ~10 frames.
+ * Top-half B-roll image popup. It only renders during the configured
+ * sub-window inside the current segment.
  */
-export const BRollLayer: React.FC<{ brollUrl: string }> = ({ brollUrl }) => {
+export const BRollLayer: React.FC<{ broll: FrameBroll }> = ({ broll }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
+  if (frame < broll.startFrame || frame >= broll.endFrame) {
+    return null;
+  }
+
+  const localFrame = frame - broll.startFrame;
   const enter = spring({
-    frame,
+    frame: localFrame,
     fps,
     config: { damping: 10, stiffness: 200, mass: 0.5 },
   });
-  const scale = 0.85 + enter * 0.15; // 0.85 → 1.0 (smaller pop now that image is bigger)
+  const scale = 0.85 + enter * 0.15;
 
-  // brollUrl starts with "/assets/...". Strip leading slash for staticFile().
-  const src = brollUrl.startsWith("/") ? brollUrl.slice(1) : brollUrl;
+  const src = broll.url.startsWith("/") ? broll.url.slice(1) : broll.url;
 
   return (
     <AbsoluteFill
@@ -35,6 +40,8 @@ export const BRollLayer: React.FC<{ brollUrl: string }> = ({ brollUrl }) => {
     >
       <Img
         src={staticFile(src)}
+        delayRenderTimeoutInMilliseconds={120000}
+        delayRenderRetries={2}
         style={{
           maxWidth: "94%",
           maxHeight: "46%",

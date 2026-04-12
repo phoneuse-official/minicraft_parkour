@@ -1,4 +1,3 @@
-// app/page.tsx
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
@@ -10,14 +9,19 @@ import type {
   MainCompositionInputProps,
 } from "@/lib/types";
 
-const DEFAULT_SCRIPT = `Peter: Hey Stewie, check out this crazy app.
-Stewie: [test-broll.jpg] What is this absolute madness?
-Peter: It writes brainrot videos for you.`;
+const DEFAULT_SCRIPT = `Hey Stewie, check out this crazy app.
+What is this absolute madness?
+It writes brainrot videos for you.
+Now the phone screen turns bright red and everything melts down.`;
 
 type UiState =
   | { kind: "idle" }
   | { kind: "loading" }
-  | { kind: "ready"; props: MainCompositionInputProps }
+  | {
+      kind: "ready";
+      props: MainCompositionInputProps;
+      response: GenerateResponse;
+    }
   | { kind: "error"; message: string };
 
 export default function Home() {
@@ -40,74 +44,160 @@ export default function Home() {
         });
         return;
       }
-      const resp = data as GenerateResponse;
-      const props = toFrameSegments(resp);
-      setState({ kind: "ready", props });
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
+      const response = data as GenerateResponse;
+      const props = toFrameSegments(response);
+      setState({ kind: "ready", props, response });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       setState({ kind: "error", message });
     }
   }, [script]);
 
   const totalFrames = useMemo(() => {
-    if (state.kind !== "ready") return 150;
+    if (state.kind !== "ready") {
+      return 150;
+    }
     return (
-      state.props.segments.reduce((s, seg) => s + seg.durationInFrames, 0) ||
+      state.props.segments.reduce((sum, segment) => sum + segment.durationInFrames, 0) ||
       150
     );
   }, [state]);
 
   return (
-    <main className="min-h-screen bg-zinc-950 text-white p-6">
-      <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Left column: controls */}
+    <main className="min-h-screen bg-zinc-950 px-6 py-8 text-white">
+      <div className="mx-auto grid max-w-7xl grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(340px,0.95fr)]">
         <section className="flex flex-col gap-4">
-          <h1 className="text-3xl font-bold">Brainrot Video Generator</h1>
-          <p className="text-sm text-zinc-400">
-            Format:{" "}
-            <code className="bg-zinc-800 px-1 rounded">Name: line</code> or{" "}
-            <code className="bg-zinc-800 px-1 rounded">
-              Name: [image.jpg] line
-            </code>
-            . One per line.
-          </p>
+          <div className="space-y-3">
+            <p className="text-xs font-medium uppercase tracking-[0.28em] text-yellow-400">
+              Automated Director
+            </p>
+            <h1 className="text-3xl font-bold tracking-tight">
+              Brainrot Video Generator
+            </h1>
+            <p className="max-w-2xl text-sm text-zinc-400">
+              Plain lines are fine. The app can infer speakers, highlight
+              phrases, and timed B-roll. Optional overrides still work:
+              <span className="mx-1 inline-block rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-xs text-zinc-200">
+                Name: line
+              </span>
+              <span className="mr-1 inline-block rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-xs text-zinc-200">
+                [image.jpg] line
+              </span>
+              <span className="inline-block rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-xs text-zinc-200">
+                {"{highlight phrase}"}
+              </span>
+            </p>
+          </div>
+
           <textarea
-            className="w-full h-64 bg-zinc-900 border border-zinc-700 rounded p-3 font-mono text-sm"
+            className="h-72 w-full rounded-xl border border-zinc-700 bg-zinc-900 p-4 font-mono text-sm leading-6 text-zinc-100 outline-none transition focus:border-yellow-400"
             value={script}
-            onChange={(e) => setScript(e.target.value)}
+            onChange={(event) => setScript(event.target.value)}
             spellCheck={false}
           />
+
           <button
             onClick={handleGenerate}
             disabled={state.kind === "loading"}
-            className="bg-yellow-400 text-black font-bold py-3 px-6 rounded hover:bg-yellow-300 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="inline-flex items-center justify-center rounded-xl bg-yellow-400 px-6 py-3 text-sm font-bold text-black transition hover:bg-yellow-300 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {state.kind === "loading" ? "Generating…" : "Generate"}
+            {state.kind === "loading" ? "Generating..." : "Generate"}
           </button>
 
           {state.kind === "error" && (
-            <div className="bg-red-950 border border-red-700 text-red-200 rounded p-3 text-sm whitespace-pre-wrap">
+            <div className="rounded-xl border border-red-700 bg-red-950 p-3 text-sm text-red-200 whitespace-pre-wrap">
               {state.message}
             </div>
           )}
 
-          <div className="text-xs text-zinc-500 mt-4 border-t border-zinc-800 pt-4">
-            <p className="font-semibold text-zinc-400 mb-1">To export an MP4:</p>
+          {state.kind === "ready" && (
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <h2 className="text-sm font-semibold text-zinc-100">
+                  Automation decisions
+                </h2>
+                <span className="text-xs text-zinc-500">
+                  {state.response.segments.length} segments
+                </span>
+              </div>
+              <div className="space-y-3">
+                {state.response.segments.map((segment) => (
+                  <article
+                    key={segment.id}
+                    className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3"
+                  >
+                    <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+                      <span className="rounded bg-zinc-800 px-2 py-1 font-semibold capitalize text-zinc-100">
+                        {segment.speaker}
+                      </span>
+                      <span className="rounded bg-zinc-900 px-2 py-1 text-zinc-400">
+                        speaker: {segment.speakerSource}
+                      </span>
+                      <span className="rounded bg-zinc-900 px-2 py-1 text-zinc-400">
+                        highlights: {segment.highlightSource}
+                      </span>
+                    </div>
+                    <p className="text-sm text-zinc-200">{segment.text}</p>
+                    <p className="mt-2 text-xs text-zinc-400">
+                      Highlight phrases:{" "}
+                      {segment.highlightPhrases.length > 0
+                        ? segment.highlightPhrases.join(", ")
+                        : "none"}
+                    </p>
+                    <p className="mt-1 text-xs text-zinc-400">
+                      B-roll:{" "}
+                      {segment.broll
+                        ? `${segment.broll.source} (${segment.broll.start.toFixed(2)}s-${segment.broll.end.toFixed(2)}s)`
+                        : "none"}
+                    </p>
+                    {segment.broll?.query && (
+                      <p className="mt-1 text-xs text-zinc-500">
+                        Query: {segment.broll.query}
+                      </p>
+                    )}
+                    {segment.broll?.attributionUrl && (
+                      <a
+                        className="mt-1 inline-block text-xs text-yellow-400 underline-offset-2 hover:underline"
+                        href={segment.broll.attributionUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Source:{" "}
+                        {segment.broll.attributionSource ??
+                          segment.broll.attributionUrl}
+                      </a>
+                    )}
+                  </article>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="border-t border-zinc-800 pt-4 text-xs text-zinc-500">
+            <p className="mb-1 font-semibold text-zinc-300">To export an MP4</p>
             <p>
-              After you&apos;re happy with the preview, open a terminal and run{" "}
-              <code className="bg-zinc-800 px-1 rounded">npm run render</code>.
-              The final video will be written to{" "}
-              <code className="bg-zinc-800 px-1 rounded">out.mp4</code> in the
-              project root.
+              After the preview looks right, run
+              <span className="mx-1 inline-block rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-zinc-200">
+                npm run render
+              </span>
+              to write
+              <span className="mx-1 inline-block rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-zinc-200">
+                out.mp4
+              </span>
+              in the project root.
             </p>
           </div>
         </section>
 
-        {/* Right column: player */}
         <section className="flex flex-col gap-4">
-          <h2 className="text-xl font-semibold">Preview</h2>
+          <div className="flex items-center justify-between">
+            <h2 className="text-xl font-semibold">Preview</h2>
+            <span className="text-xs uppercase tracking-[0.2em] text-zinc-500">
+              9:16
+            </span>
+          </div>
           <div
-            className="bg-black rounded overflow-hidden"
+            className="overflow-hidden rounded-2xl border border-zinc-800 bg-black"
             style={{ aspectRatio: "9 / 16" }}
           >
             {state.kind === "ready" ? (
@@ -122,10 +212,10 @@ export default function Home() {
                 style={{ width: "100%", height: "100%" }}
               />
             ) : (
-              <div className="h-full w-full flex items-center justify-center text-zinc-600 text-sm">
+              <div className="flex h-full w-full items-center justify-center px-8 text-center text-sm text-zinc-600">
                 {state.kind === "loading"
-                  ? "Generating audio and timings…"
-                  : "Click Generate to preview."}
+                  ? "Generating audio, timing captions, and verifying B-roll..."
+                  : "Click Generate to preview the automated version."}
               </div>
             )}
           </div>

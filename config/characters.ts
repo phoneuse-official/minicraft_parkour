@@ -5,18 +5,31 @@
 // (3) adding an entry here.
 
 export type CharacterConfig = {
+  displayName: string;
+  persona: string;
+  visualDescription: string;
   imageFile: string; // filename in public/assets/, e.g. "peter.png"
   elevenLabsVoiceId: string; // 20-character ID from ElevenLabs voice library
 };
 
 export const CHARACTERS: Record<string, CharacterConfig> = {
   peter: {
+    displayName: "Peter",
+    persona:
+      "A loud, impulsive, enthusiastic dad who sells absurd ideas with confidence.",
+    visualDescription:
+      "A cartoon suburban dad in a white shirt with round glasses and a goofy expression.",
     imageFile: "peter.png",
-    elevenLabsVoiceId: "EapdDtSsMC291mjfSNe7",
+    elevenLabsVoiceId: "kWZiIAPLBHgKg9sW3mOm",
   },
   stewie: {
+    displayName: "Stewie",
+    persona:
+      "A sharp, sarcastic child genius who reacts with dry disbelief and precise insults.",
+    visualDescription:
+      "A cartoon baby with an oval football-shaped head, overalls, and a smug expression.",
     imageFile: "stewie.png",
-    elevenLabsVoiceId: "IvUJKFyjVb5hItY9dJAT",
+    elevenLabsVoiceId: "7wAvc51dh8QpQDjQMVRp",
   },
 };
 

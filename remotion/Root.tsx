@@ -13,6 +13,9 @@ const DEFAULT_PROPS: MainCompositionInputProps = {
   fps: 30,
   segments: [
     {
+      id: "seg-000",
+      lineNumber: 1,
+      text: "Hey Stewie, check out this crazy app.",
       speaker: "peter",
       audioUrl: "/generated/seg-000.mp3",
       durationInFrames: 90, // ~3 seconds; updated dynamically at runtime
@@ -26,10 +29,18 @@ const DEFAULT_PROPS: MainCompositionInputProps = {
       ],
     },
     {
+      id: "seg-001",
+      lineNumber: 2,
+      text: "What is this madness?",
       speaker: "stewie",
       audioUrl: "/generated/seg-001.mp3",
       durationInFrames: 75,
-      broll: "/assets/test-broll.jpg",
+      broll: {
+        url: "/assets/test-broll.jpg",
+        startFrame: 18,
+        endFrame: 62,
+        source: "manual",
+      },
       words: [
         { text: "What", startFrame: 0, endFrame: 18 },
         { text: "is", startFrame: 18, endFrame: 30 },

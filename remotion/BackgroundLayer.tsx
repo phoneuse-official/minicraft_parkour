@@ -21,7 +21,15 @@ export const BackgroundLayer: React.FC = () => {
         src={staticFile("assets/background.mp4")}
         muted
         loop
-        style={{ width: "100%", height: "100%", objectFit: "cover" }}
+        delayRenderTimeoutInMilliseconds={120000}
+        delayRenderRetries={2}
+        style={{
+          width: "100%",
+          height: "100%",
+          objectFit: "cover",
+          filter: "blur(4px) brightness(0.7)",
+          transform: "scale(1.05)",
+        }}
       />
     </AbsoluteFill>
   );

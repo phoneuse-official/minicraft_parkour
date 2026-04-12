@@ -1,67 +1,117 @@
-// lib/types.ts
 // Shared types used by the API route, libraries, and Remotion components.
+
+export type SpeakerSource = "manual" | "inferred";
+export type HighlightSource = "manual" | "inferred" | "none";
+export type BrollSource = "manual" | "brave" | "generated";
 
 /**
  * A single word with its start and end time in seconds, relative to the
- * segment's audio file (not the whole composition). `highlighted` means the
- * author wrapped this word in `{curly braces}` in the original script to
- * flag it for emphasis (red instead of yellow, slightly larger).
+ * segment audio file.
  */
 export type Word = {
   text: string;
-  start: number; // seconds
-  end: number; // seconds
+  start: number;
+  end: number;
   highlighted?: boolean;
 };
 
 /**
- * A parsed line from the user's script, before any API calls. `highlights`
- * is a lowercased list of words the author wrapped in `{...}` — after Whisper
- * transcribes the audio, any transcribed word matching an entry here (case-
- * insensitive, punctuation-stripped) gets `highlighted: true`.
+ * A single line from the user's input before any model planning happens.
+ * Manual overrides can be mixed into otherwise loose text.
  */
-export type ParsedSegment = {
-  speaker: string; // lowercased, validated against config/characters.ts
-  text: string; // the line to speak, with {braces} already stripped
-  broll: string | null; // filename in public/assets/, or null
-  highlights: string[]; // lowercase words to highlight, or [] if none
+export type InputSegment = {
+  id: string;
+  lineNumber: number;
+  rawLine: string;
+  text: string;
+  manualSpeaker: string | null;
+  manualBroll: string | null;
+  manualHighlightPhrases: string[];
+};
+
+export type PlannedBroll = {
+  decisionSource: "manual" | "inferred";
+  searchQuery: string;
+  generationPrompt: string;
+  anchorPhrase: string | null;
+  confidence: number;
+  visualReason: string;
+};
+
+export type PlannedSegment = {
+  id: string;
+  lineNumber: number;
+  rawLine: string;
+  text: string;
+  speaker: string;
+  speakerSource: SpeakerSource;
+  manualBroll: string | null;
+  highlightPhrases: string[];
+  highlightSource: HighlightSource;
+  brollPlan: PlannedBroll | null;
+};
+
+export type RenderedBroll = {
+  url: string;
+  start: number;
+  end: number;
+  source: BrollSource;
+  query?: string;
+  title?: string;
+  anchorPhrase?: string | null;
+  attributionUrl?: string;
+  attributionSource?: string;
 };
 
 /**
- * A fully rendered segment with audio and timings, ready for Remotion.
+ * A fully rendered segment with audio, timings, and optional B-roll.
  */
 export type RenderedSegment = {
-  speaker: string; // "peter", "stewie", ...
-  audioUrl: string; // "/generated/seg-001.mp3"
-  durationSec: number; // derived: lastWord.end + 0.15s tail padding
-  broll: string | null; // "/assets/test-broll.jpg" or null (full public path)
+  id: string;
+  lineNumber: number;
+  text: string;
+  speaker: string;
+  speakerSource: SpeakerSource;
+  highlightPhrases: string[];
+  highlightSource: HighlightSource;
+  audioUrl: string;
+  durationSec: number;
+  broll: RenderedBroll | null;
   words: Word[];
 };
 
 /**
- * The full response from POST /api/generate — exactly the shape the frontend
- * converts to frames before passing to <Player inputProps={...} />.
+ * The full response from POST /api/generate.
  */
 export type GenerateResponse = {
   fps: 30;
   segments: RenderedSegment[];
 };
 
+export type FrameWord = {
+  text: string;
+  startFrame: number;
+  endFrame: number;
+  highlighted?: boolean;
+};
+
+export type FrameBroll = Omit<RenderedBroll, "start" | "end"> & {
+  startFrame: number;
+  endFrame: number;
+};
+
 /**
- * A frame-space segment used by Remotion (seconds converted to frames).
- * Built by lib/toFrameSegments from GenerateResponse.
+ * A frame-space segment used by Remotion.
  */
 export type FrameSegment = {
+  id: string;
+  lineNumber: number;
+  text: string;
   speaker: string;
   audioUrl: string;
   durationInFrames: number;
-  broll: string | null;
-  words: Array<{
-    text: string;
-    startFrame: number;
-    endFrame: number;
-    highlighted?: boolean;
-  }>;
+  broll: FrameBroll | null;
+  words: FrameWord[];
 };
 
 export type MainCompositionInputProps = {

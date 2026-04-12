@@ -24,6 +24,9 @@ export const CharacterLayer: React.FC<{ speaker: string }> = ({ speaker }) => {
     return null;
   }
 
+  // Per-character scale: Peter needs to be much larger, Stewie slightly smaller.
+  const characterScale = speaker === "peter" ? 2.5 : 0.8;
+
   // Spring in: translate from +200px (offscreen) to 0 over ~12 frames.
   const enter = spring({
     frame,
@@ -42,11 +45,13 @@ export const CharacterLayer: React.FC<{ speaker: string }> = ({ speaker }) => {
     >
       <Img
         src={staticFile(`assets/${character.imageFile}`)}
+        delayRenderTimeoutInMilliseconds={120000}
+        delayRenderRetries={2}
         style={{
-          maxHeight: "55%",
-          maxWidth: "80%",
+          maxHeight: "65%",
+          maxWidth: "65%",
           objectFit: "contain",
-          transform: `translateY(${translateY}px)`,
+          transform: `translateY(${translateY}px) scale(${characterScale})`,
         }}
       />
     </AbsoluteFill>
