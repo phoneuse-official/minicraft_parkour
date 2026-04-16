@@ -17,6 +17,7 @@ type PlannerSegment = {
   highlightPhrases: string[];
   brollEnabled: boolean;
   brollSearchQuery: string;
+  brollReactionQuery: string;
   brollGenerationPrompt: string;
   brollAnchorPhrase: string;
   brollConfidence: number;
@@ -54,6 +55,7 @@ function buildFallbackPlan(segments: InputSegment[]): PlannedSegment[] {
         ? {
             decisionSource: "manual",
             searchQuery: "",
+            reactionQuery: "",
             generationPrompt: "",
             anchorPhrase: null,
             confidence: 1,
@@ -101,7 +103,7 @@ function sanitizeHighlightPhrases(phrases: string[], text: string): string[] {
       seen.add(key);
       return true;
     })
-    .slice(0, 2);
+    .slice(0, 4);
 }
 
 function sanitizeAnchorPhrase(candidate: string, text: string): string | null {
@@ -161,6 +163,10 @@ export async function planSegments(
     "- highlightPhrases must be short phrases copied from the line text, not summaries.",
     "- brollAnchorPhrase must be a short phrase from the line text. Use an empty string if no specific anchor is appropriate.",
     "- brollSearchQuery should be concise and visual, suitable for an image search engine.",
+    "- brollReactionQuery should find a reaction GIF or short meme clip matching the emotional tone of the line, not the literal content.",
+    "- Good brollReactionQuery examples: 'mind blown reaction', 'counting money celebration', 'shocked face meme', 'confused math lady', 'mic drop'.",
+    "- Bad brollReactionQuery examples: 'salary comparison chart', 'enterprise SaaS office', 'pay cut concept'.",
+    "- brollReactionQuery should be 2-4 words maximum, focused on reaction, emotion, or meme language.",
     "- brollGenerationPrompt should describe a clean still image with no text overlay, no watermark, and a simple readable subject.",
     "- Prefer alternating speakers across loose dialogue when it feels natural.",
     "",
@@ -215,6 +221,7 @@ export async function planSegments(
                 },
                 brollEnabled: { type: "boolean" },
                 brollSearchQuery: { type: "string" },
+                brollReactionQuery: { type: "string" },
                 brollGenerationPrompt: { type: "string" },
                 brollAnchorPhrase: { type: "string" },
                 brollConfidence: { type: "number" },
@@ -226,6 +233,7 @@ export async function planSegments(
                 "highlightPhrases",
                 "brollEnabled",
                 "brollSearchQuery",
+                "brollReactionQuery",
                 "brollGenerationPrompt",
                 "brollAnchorPhrase",
                 "brollConfidence",
@@ -277,11 +285,12 @@ export async function planSegments(
         };
       } else if (
         planned?.brollEnabled &&
-        clampConfidence(planned.brollConfidence) >= 0.45
+        clampConfidence(planned.brollConfidence) >= 0.1
       ) {
         brollPlan = {
           decisionSource: "inferred",
           searchQuery: planned.brollSearchQuery.trim() || segment.text,
+          reactionQuery: planned.brollReactionQuery.trim(),
           generationPrompt:
             planned.brollGenerationPrompt.trim() ||
             `Create a clean still image of: ${segment.text}`,

@@ -13,7 +13,9 @@
   "dependencies": {
     "@remotion/bundler": "^4.0.447",
     "@remotion/cli": "^4.0.447",
+    "@remotion/gif": "^4.0.447",
     "@remotion/player": "^4.0.447",
+    "@remotion/renderer": "^4.0.447",
     "next": "16.2.3",
     "react": "19.2.4",
     "react-dom": "19.2.4",

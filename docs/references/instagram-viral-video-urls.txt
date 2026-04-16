@@ -1,0 +1,25 @@
+# Paste one Instagram reel or post URL per line.
+# These should be viral Peter/Stewie-style or similar high-retention short-form videos.
+# Example:
+# https://www.instagram.com/p/DS46KJNjva9/
+# https://www.instagram.com/reel/XXXXXXXXXXX/
+
+
+https://www.instagram.com/reel/DNsb-9WUkfq/
+https://www.instagram.com/reel/DNnPADypLce/
+https://www.instagram.com/reel/DOlm6VmCQDQ/
+https://www.instagram.com/reel/DPYTDD3iWxB/
+https://www.instagram.com/reel/DQH_UmEk0ER/
+https://www.instagram.com/reel/DQ7Zyo0E0_4/
+https://www.instagram.com/p/DO4GV8KE2S4/
+https://www.instagram.com/p/C3dYrF7IRmf/
+https://www.instagram.com/p/DNFOE0ZRJVr/
+https://www.instagram.com/p/DF_SthNRgHd/
+https://www.instagram.com/p/DFoacD7SxcP/
+https://www.instagram.com/p/DOOnk42DRb2/
+https://www.instagram.com/p/DFyePGRRrN7/
+https://www.instagram.com/p/DFN5HL2BzLL/
+https://www.instagram.com/p/DLeigaoymxK/
+
+https://www.instagram.com/p/DUAdPa8DkcP/
+https://www.instagram.com/p/DUWETPHjIxm/

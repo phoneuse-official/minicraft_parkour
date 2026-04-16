@@ -9,7 +9,16 @@ export type CharacterConfig = {
   persona: string;
   visualDescription: string;
   imageFile: string; // filename in public/assets/, e.g. "peter.png"
-  elevenLabsVoiceId: string; // 20-character ID from ElevenLabs voice library
+  voice:
+    | {
+        provider: "elevenlabs";
+        voiceId: string;
+      }
+    | {
+        provider: "fish";
+        referenceEnvVar: string;
+        speed?: number;
+      };
 };
 
 export const CHARACTERS: Record<string, CharacterConfig> = {
@@ -19,8 +28,12 @@ export const CHARACTERS: Record<string, CharacterConfig> = {
       "A loud, impulsive, enthusiastic dad who sells absurd ideas with confidence.",
     visualDescription:
       "A cartoon suburban dad in a white shirt with round glasses and a goofy expression.",
-    imageFile: "peter.png",
-    elevenLabsVoiceId: "kWZiIAPLBHgKg9sW3mOm",
+    imageFile: "peter.jpg",
+    voice: {
+      provider: "fish",
+      referenceEnvVar: "PETER_FISH_REFERENCE_ID",
+      speed: 1.2,
+    },
   },
   stewie: {
     displayName: "Stewie",
@@ -29,7 +42,11 @@ export const CHARACTERS: Record<string, CharacterConfig> = {
     visualDescription:
       "A cartoon baby with an oval football-shaped head, overalls, and a smug expression.",
     imageFile: "stewie.png",
-    elevenLabsVoiceId: "7wAvc51dh8QpQDjQMVRp",
+    voice: {
+      provider: "fish",
+      referenceEnvVar: "STEWIE_FISH_REFERENCE_ID",
+      speed: 1.0,
+    },
   },
 };
 

@@ -6,32 +6,36 @@ type FrameWord = {
   startFrame: number;
   endFrame: number;
   highlighted?: boolean;
+  highlightColor?: string;
+};
+
+type FrameCaptionGroup = {
+  text: string;
+  startFrame: number;
+  endFrame: number;
+  words: FrameWord[];
 };
 
 /**
- * Center-screen word-by-word captions in the classic "brainrot" style:
- * Impact font, bright yellow, thick black stroke, subtle scale pop on each word.
- * Reads the current frame relative to its segment's <Sequence> and renders
- * whichever word is currently active.
- *
- * Words marked `highlighted: true` (via `{word}` syntax in the original
- * script) render in bright red at a slightly larger size so they pop
- * harder than the regular yellow captions.
+ * Multi-word grouped captions in a TikTok/Reels-safe position.
+ * Shows 2-4 word groups, with the currently active word highlighted inside
+ * the group for a karaoke-style effect.
  */
-export const CaptionLayer: React.FC<{ words: FrameWord[] }> = ({ words }) => {
+export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups }) => {
   const frame = useCurrentFrame();
 
-  // Find the word whose [startFrame, endFrame] window contains the current frame.
-  const activeIndex = words.findIndex(
-    (w) => frame >= w.startFrame && frame < w.endFrame,
+  const activeGroup = groups.find(
+    (group) => frame >= group.startFrame && frame < group.endFrame,
   );
-  if (activeIndex === -1) return null;
-  const active = words[activeIndex];
+  if (!activeGroup) return null;
 
-  // Scale pop: 1.0 → 1.12 → 1.0 over the first 4 frames of this word.
-  // Highlighted words pop harder (1.0 → 1.22 → 1.05) so they feel snappier.
-  const localFrame = frame - active.startFrame;
-  const scale = active.highlighted
+  const activeWordIndex = activeGroup.words.findIndex(
+    (word) => frame >= word.startFrame && frame < word.endFrame,
+  );
+  const activeWord = activeGroup.words[activeWordIndex] ?? activeGroup.words[0];
+
+  const localFrame = frame - activeWord.startFrame;
+  const scale = activeWord.highlighted
     ? interpolate(localFrame, [0, 3, 6], [1.0, 1.22, 1.05], {
         extrapolateRight: "clamp",
       })
@@ -39,16 +43,16 @@ export const CaptionLayer: React.FC<{ words: FrameWord[] }> = ({ words }) => {
         extrapolateRight: "clamp",
       });
 
-  // Highlighted: bright red with the same thick black stroke.
+  // Highlighted: multi-color emphasis with the same thick black stroke.
   // Normal: bright yellow with the same stroke.
-  const fill = active.highlighted ? "#EF4444" : "#FFFF00";
-  const fontSize = active.highlighted ? 170 : 140;
+  const fontSize = 120;
 
   return (
     <AbsoluteFill
       style={{
-        justifyContent: "center",
+        justifyContent: "flex-start",
         alignItems: "center",
+        paddingTop: "67%",
       }}
     >
       <div
@@ -56,10 +60,10 @@ export const CaptionLayer: React.FC<{ words: FrameWord[] }> = ({ words }) => {
           fontFamily: '"Impact", "Arial Black", "Helvetica Neue", sans-serif',
           fontSize,
           fontWeight: 900,
-          color: fill,
-          WebkitTextStroke: "8px black",
+          color: "#FFFF00",
+          WebkitTextStroke: "10px black",
           textShadow:
-            "4px 4px 0 #000, -4px -4px 0 #000, 4px -4px 0 #000, -4px 4px 0 #000, 0 6px 0 #000",
+            "0 6px 12px rgba(0,0,0,0.65)",
           textTransform: "uppercase",
           letterSpacing: 2,
           transform: `scale(${scale})`,
@@ -69,7 +73,21 @@ export const CaptionLayer: React.FC<{ words: FrameWord[] }> = ({ words }) => {
           lineHeight: 1.1,
         }}
       >
-        {active.text.trim()}
+        {activeGroup.words.map((word, index) => {
+          const isActive = index === activeWordIndex;
+          const color = word.highlighted
+            ? word.highlightColor ?? "#EF4444"
+            : isActive
+              ? "#FFFFFF"
+              : "#FFFF00";
+
+          return (
+            <span key={`${word.text}-${word.startFrame}`} style={{ color }}>
+              {word.text.trim()}
+              {index < activeGroup.words.length - 1 ? " " : ""}
+            </span>
+          );
+        })}
       </div>
     </AbsoluteFill>
   );

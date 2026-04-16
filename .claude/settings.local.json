@@ -1,3 +1,22 @@
 {
+  "permissions": {
+    "allow": [
+      "WebSearch",
+      "WebFetch(domain:www.remotion.dev)",
+      "WebFetch(domain:developers.google.com)",
+      "WebFetch(domain:developers.giphy.com)",
+      "WebFetch(domain:www.pexels.com)",
+      "WebFetch(domain:pixabay.com)",
+      "WebFetch(domain:dev.to)",
+      "WebFetch(domain:digitalbiztalk.com)",
+      "WebFetch(domain:docs.klipy.com)",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:zuplo.com)",
+      "WebFetch(domain:docs.agenticflow.ai)",
+      "WebFetch(domain:community.latenode.com)",
+      "WebFetch(domain:agentdeals.dev)",
+      "Bash(ls -la /Users/ababakreamat/Desktop/minicraft_parkour/*.ts /Users/ababakreamat/Desktop/minicraft_parkour/*.json)"
+    ]
+  },
   "outputStyle": "be-you"
 }

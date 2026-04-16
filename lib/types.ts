@@ -2,7 +2,8 @@
 
 export type SpeakerSource = "manual" | "inferred";
 export type HighlightSource = "manual" | "inferred" | "none";
-export type BrollSource = "manual" | "brave" | "generated";
+export type BrollSource = "manual" | "brave" | "generated" | "klipy" | "giphy";
+export type BrollMediaType = "image" | "gif" | "video";
 
 /**
  * A single word with its start and end time in seconds, relative to the
@@ -13,6 +14,7 @@ export type Word = {
   start: number;
   end: number;
   highlighted?: boolean;
+  highlightColor?: string;
 };
 
 /**
@@ -32,6 +34,7 @@ export type InputSegment = {
 export type PlannedBroll = {
   decisionSource: "manual" | "inferred";
   searchQuery: string;
+  reactionQuery: string;
   generationPrompt: string;
   anchorPhrase: string | null;
   confidence: number;
@@ -56,6 +59,7 @@ export type RenderedBroll = {
   start: number;
   end: number;
   source: BrollSource;
+  mediaType: BrollMediaType;
   query?: string;
   title?: string;
   anchorPhrase?: string | null;
@@ -93,6 +97,14 @@ export type FrameWord = {
   startFrame: number;
   endFrame: number;
   highlighted?: boolean;
+  highlightColor?: string;
+};
+
+export type FrameCaptionGroup = {
+  text: string;
+  startFrame: number;
+  endFrame: number;
+  words: FrameWord[];
 };
 
 export type FrameBroll = Omit<RenderedBroll, "start" | "end"> & {
@@ -112,9 +124,86 @@ export type FrameSegment = {
   durationInFrames: number;
   broll: FrameBroll | null;
   words: FrameWord[];
+  captionGroups: FrameCaptionGroup[];
 };
 
 export type MainCompositionInputProps = {
   fps: 30;
   segments: FrameSegment[];
+};
+
+export type LinkedinExtractRequest = {
+  url: string;
+};
+
+export type LinkedinMediaItem = {
+  type: string;
+  url: string | null;
+  thumbnailUrl: string | null;
+};
+
+export type LinkedinPost = {
+  sourceUrl: string;
+  canonicalUrl: string | null;
+  authorName: string | null;
+  authorHeadline: string | null;
+  companyName: string | null;
+  postText: string;
+  postDate: string | null;
+  reactionCount: number | null;
+  commentCount: number | null;
+  shareCount: number | null;
+  media: LinkedinMediaItem[];
+  raw: unknown;
+};
+
+export type LinkedinExtractResponse = {
+  post: LinkedinPost;
+};
+
+export type ViralScriptVariant = {
+  id: string;
+  angle: string;
+  title: string;
+  hook: string;
+  script: string;
+  caption: string;
+  cta: string;
+  visualBeats: string[];
+  score: number;
+};
+
+export type ViralRewriteRequest = {
+  post: LinkedinPost;
+  mode?: "full" | "hooks-only";
+  intensity?: "normal" | "aggressive";
+};
+
+export type ManualLinkedinPostInput = {
+  sourceUrl?: string | null;
+  authorName?: string | null;
+  authorHeadline?: string | null;
+  companyName?: string | null;
+  postDate?: string | null;
+  postText: string;
+};
+
+export type ViralRewriteResponse = {
+  originalPost: LinkedinPost;
+  recommendedVariantId: string;
+  variants: ViralScriptVariant[];
+};
+
+export type HistoryEntry = {
+  id: string;
+  createdAt: string;
+  sourceUrl: string | null;
+  authorName: string | null;
+  companyName: string | null;
+  postText: string;
+  recommendedVariantId: string | null;
+  variants: ViralScriptVariant[];
+  selectedScript: string | null;
+  renderedAt: string | null;
+  outputFile: string | null;
 };

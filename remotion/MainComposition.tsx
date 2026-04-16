@@ -6,15 +6,17 @@ import { AudioLayer } from "./AudioLayer";
 import { CharacterLayer } from "./CharacterLayer";
 import { BRollLayer } from "./BRollLayer";
 import { CaptionLayer } from "./CaptionLayer";
+import { SfxLayer } from "./SfxLayer";
 
 export const MainComposition: React.FC<MainCompositionInputProps> = ({
   segments,
 }) => {
+  const overlapFrames = 4;
   const placedSegments = segments.map((seg, index) => ({
     ...seg,
     from: segments
       .slice(0, index)
-      .reduce((sum, current) => sum + current.durationInFrames, 0),
+      .reduce((sum, current) => sum + current.durationInFrames - overlapFrames, 0),
   }));
 
   return (
@@ -31,9 +33,10 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
           name={`seg-${i}-${seg.speaker}`}
         >
           <AudioLayer audioUrl={seg.audioUrl} />
+          <SfxLayer groups={seg.captionGroups} />
           {seg.broll && <BRollLayer broll={seg.broll} />}
           <CharacterLayer speaker={seg.speaker} />
-          <CaptionLayer words={seg.words} />
+          <CaptionLayer groups={seg.captionGroups} />
         </Sequence>
       ))}
     </AbsoluteFill>

@@ -1,5 +1,5 @@
 // remotion/BackgroundLayer.tsx
-import { AbsoluteFill, Video, staticFile } from "remotion";
+import { AbsoluteFill, Video, staticFile, useCurrentFrame } from "remotion";
 
 /**
  * Looping Minecraft parkour background. Plays muted and covers the full frame.
@@ -15,6 +15,9 @@ import { AbsoluteFill, Video, staticFile } from "remotion";
  * this tradeoff is fine; dev preview and final render both loop correctly.
  */
 export const BackgroundLayer: React.FC = () => {
+  const frame = useCurrentFrame();
+  const scale = 1.05 + frame * 0.00003;
+
   return (
     <AbsoluteFill>
       <Video
@@ -27,8 +30,8 @@ export const BackgroundLayer: React.FC = () => {
           width: "100%",
           height: "100%",
           objectFit: "cover",
-          filter: "blur(4px) brightness(0.7)",
-          transform: "scale(1.05)",
+          filter: "blur(2px) brightness(0.8)",
+          transform: `scale(${scale})`,
         }}
       />
     </AbsoluteFill>
