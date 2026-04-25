@@ -15,7 +15,10 @@ import { getCharacter } from "@/config/characters";
  * Reads the current frame *within the segment's <Sequence>*, so frame 0
  * here means "the first frame of this character's line".
  */
-export const CharacterLayer: React.FC<{ speaker: string }> = ({ speaker }) => {
+export const CharacterLayer: React.FC<{
+  speaker: string;
+  companyAssetFolder: string;
+}> = ({ speaker, companyAssetFolder }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -42,6 +45,10 @@ export const CharacterLayer: React.FC<{ speaker: string }> = ({ speaker }) => {
   const fadeIn = interpolate(frame, [0, 4], [0, 1], {
     extrapolateRight: "clamp",
   });
+  const imagePath =
+    speaker === "peter"
+      ? `assets/${companyAssetFolder}/peter.jpg`
+      : `assets/${character.imageFile}`;
 
   return (
     <AbsoluteFill
@@ -52,7 +59,7 @@ export const CharacterLayer: React.FC<{ speaker: string }> = ({ speaker }) => {
       }}
     >
       <Img
-        src={staticFile(`assets/${character.imageFile}`)}
+        src={staticFile(imagePath)}
         delayRenderTimeoutInMilliseconds={120000}
         delayRenderRetries={2}
         style={{

@@ -10,6 +10,7 @@ import { CaptionLayer } from "./CaptionLayer";
 import { SfxLayer } from "./SfxLayer";
 
 export const MainComposition: React.FC<MainCompositionInputProps> = ({
+  companyAssetFolder,
   segments,
 }) => {
   const placedSegments = segments.map((seg, index) => ({
@@ -41,7 +42,10 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
           />
           <SfxLayer groups={seg.captionGroups} />
           {seg.broll && <BRollLayer broll={seg.broll} />}
-          <CharacterLayer speaker={seg.speaker} />
+          <CharacterLayer
+            speaker={seg.speaker}
+            companyAssetFolder={companyAssetFolder}
+          />
           <CaptionLayer groups={seg.captionGroups} />
         </Sequence>
       ))}

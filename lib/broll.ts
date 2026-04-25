@@ -3,7 +3,8 @@ import "server-only";
 import { access, mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { BRAND_CONFIG } from "@/config/brand";
+import { CHARACTERS } from "@/config/characters";
+import type { CompanyConfig } from "@/config/brand";
 import { searchBraveImages } from "./brave";
 import { searchGiphyGifs } from "./giphy";
 import { searchKlipyGifs } from "./klipy";
@@ -13,7 +14,6 @@ import { searchSerpApiImages } from "./serpapi";
 import type { PlannedSegment, RenderedBroll, Word } from "./types";
 
 const ASSETS_DIR = path.join(process.cwd(), "public", "assets");
-const BRAND_ASSETS_DIR = path.join(ASSETS_DIR, BRAND_CONFIG.assetFolder);
 const GENERATED_BROLL_DIR = path.join(
   process.cwd(),
   "public",
@@ -126,12 +126,17 @@ async function fileExists(filePath: string): Promise<boolean> {
   }
 }
 
-async function listBrandAssets(): Promise<string[]> {
+async function listBrandAssets(company: CompanyConfig): Promise<string[]> {
   try {
-    const entries = await readdir(BRAND_ASSETS_DIR, { withFileTypes: true });
+    const brandAssetsDir = path.join(ASSETS_DIR, company.assetFolder);
+    const characterImageFiles = new Set(
+      Object.values(CHARACTERS).map((character) => character.imageFile.toLowerCase()),
+    );
+    const entries = await readdir(brandAssetsDir, { withFileTypes: true });
     return entries
       .filter((entry) => entry.isFile())
       .map((entry) => entry.name)
+      .filter((name) => !characterImageFiles.has(name.toLowerCase()))
       .filter((name) => /\.(png|jpg|jpeg|webp)$/i.test(name));
   } catch {
     return [];
@@ -148,13 +153,16 @@ function scoreBrandAsset(assetName: string, segment: PlannedSegment): number {
   return keywords.reduce((sum, keyword) => sum + (haystack.includes(keyword) ? 1 : 0), 0);
 }
 
-async function resolveBrandBroll(segment: PlannedSegment): Promise<{
+async function resolveBrandBroll(
+  segment: PlannedSegment,
+  company: CompanyConfig,
+): Promise<{
   url: string;
   source: "manual";
   title?: string;
   query?: string;
 } | null> {
-  const assets = await listBrandAssets();
+  const assets = await listBrandAssets(company);
   if (assets.length === 0) {
     return null;
   }
@@ -168,7 +176,7 @@ async function resolveBrandBroll(segment: PlannedSegment): Promise<{
   }
 
   return {
-    url: `/assets/${BRAND_CONFIG.assetFolder}/${winner.assetName}`,
+    url: `/assets/${company.assetFolder}/${winner.assetName}`,
     source: "manual",
     title: winner.assetName,
     query: segment.brollPlan?.searchQuery ?? segment.text,
@@ -611,12 +619,13 @@ async function resolveAutoBroll(
 }
 
 export async function resolveBrollForSegment(params: {
+  company: CompanyConfig;
   segment: PlannedSegment;
   words: Word[];
   durationSec: number;
   usedBrollUrls?: Set<string>;
 }): Promise<RenderedBroll | null> {
-  const { segment, words, durationSec, usedBrollUrls } = params;
+  const { company, segment, words, durationSec, usedBrollUrls } = params;
 
   let resolved:
     | {
@@ -642,7 +651,7 @@ export async function resolveBrollForSegment(params: {
   }
 
   if (!resolved) {
-    const candidate = await resolveBrandBroll(segment);
+    const candidate = await resolveBrandBroll(segment, company);
     if (candidate && !usedBrollUrls?.has(candidate.url)) {
       resolved = { ...candidate, mediaType: "image" };
     }

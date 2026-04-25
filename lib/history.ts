@@ -3,6 +3,7 @@ import "server-only";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import type { CompanyId } from "@/config/brand";
 import type { HistoryEntry, LinkedinPost, ViralRewriteResponse } from "./types";
 
 const GENERATED_DIR = path.join(process.cwd(), "public", "generated");
@@ -40,6 +41,7 @@ export async function appendHistoryEntry(
   const entry: HistoryEntry = {
     id: toId(),
     createdAt: new Date().toISOString(),
+    companyId: rewrite.companyId,
     sourceUrl: post.sourceUrl ?? null,
     authorName: post.authorName,
     companyName: post.companyName,
@@ -57,6 +59,7 @@ export async function appendHistoryEntry(
 }
 
 export async function updateHistorySelection(params: {
+  companyId: CompanyId;
   sourceUrl?: string | null;
   postText?: string | null;
   selectedScript: string;
@@ -66,8 +69,9 @@ export async function updateHistorySelection(params: {
   const entries = await readHistory();
   const entry = entries.find(
     (item) =>
-      (params.sourceUrl && item.sourceUrl === params.sourceUrl) ||
-      (params.postText && item.postText === params.postText),
+      item.companyId === params.companyId &&
+      ((params.sourceUrl && item.sourceUrl === params.sourceUrl) ||
+        (params.postText && item.postText === params.postText)),
   );
 
   if (!entry) {

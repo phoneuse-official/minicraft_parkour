@@ -1,7 +1,6 @@
 import "server-only";
 
 import { readFile } from "node:fs/promises";
-import path from "node:path";
 
 let loaded = false;
 
@@ -10,14 +9,11 @@ export async function loadEnvFiles(): Promise<void> {
     return;
   }
 
-  const candidates = [
-    path.join(process.cwd(), ".env.local"),
-    path.join(process.cwd(), ".env"),
-  ];
+  const candidates = [".env.local", ".env"];
 
   for (const filePath of candidates) {
     try {
-      const raw = await readFile(filePath, "utf8");
+      const raw = await readFile(/*turbopackIgnore: true*/ filePath, "utf8");
       for (const line of raw.split(/\r?\n/)) {
         const trimmed = line.trim();
         if (!trimmed || trimmed.startsWith("#")) {

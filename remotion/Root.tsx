@@ -1,6 +1,7 @@
 // remotion/Root.tsx
 import { Composition } from "remotion";
 import { MainComposition } from "./MainComposition";
+import { COMPANY_CONFIGS, DEFAULT_COMPANY_ID } from "@/config/brand";
 import type { MainCompositionInputProps } from "@/lib/types";
 
 // Hardcoded fallback props so Remotion Studio can render something without
@@ -11,6 +12,8 @@ import type { MainCompositionInputProps } from "@/lib/types";
 // inside the Next.js app at localhost:3000, not Studio.
 const DEFAULT_PROPS: MainCompositionInputProps = {
   fps: 30,
+  companyId: DEFAULT_COMPANY_ID,
+  companyAssetFolder: COMPANY_CONFIGS[DEFAULT_COMPANY_ID].assetFolder,
   segments: [
     {
       id: "seg-000",

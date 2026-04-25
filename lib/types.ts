@@ -1,5 +1,7 @@
 // Shared types used by the API route, libraries, and Remotion components.
 
+import type { CompanyId } from "@/config/brand";
+
 export type SpeakerSource = "manual" | "inferred";
 export type HighlightSource = "manual" | "inferred" | "none";
 export type BrollSource = "manual" | "brave" | "generated" | "klipy" | "giphy";
@@ -89,6 +91,8 @@ export type RenderedSegment = {
  */
 export type GenerateResponse = {
   fps: 30;
+  companyId: CompanyId;
+  companyAssetFolder: string;
   segments: RenderedSegment[];
 };
 
@@ -129,6 +133,8 @@ export type FrameSegment = {
 
 export type MainCompositionInputProps = {
   fps: 30;
+  companyId: CompanyId;
+  companyAssetFolder: string;
   segments: FrameSegment[];
 };
 
@@ -174,6 +180,7 @@ export type ViralScriptVariant = {
 };
 
 export type ViralRewriteRequest = {
+  companyId: CompanyId;
   post: LinkedinPost;
   mode?: "full" | "hooks-only";
   intensity?: "normal" | "aggressive";
@@ -189,6 +196,7 @@ export type ManualLinkedinPostInput = {
 };
 
 export type ViralRewriteResponse = {
+  companyId: CompanyId;
   originalPost: LinkedinPost;
   recommendedVariantId: string;
   variants: ViralScriptVariant[];
@@ -197,6 +205,7 @@ export type ViralRewriteResponse = {
 export type HistoryEntry = {
   id: string;
   createdAt: string;
+  companyId: CompanyId;
   sourceUrl: string | null;
   authorName: string | null;
   companyName: string | null;

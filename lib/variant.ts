@@ -1,3 +1,5 @@
+import type { CompanyId } from "@/config/brand";
+
 export type VideoVariant = {
   id: string;
   title: string;
@@ -6,10 +8,27 @@ export type VideoVariant = {
   recommended?: boolean;
 };
 
-export function getVariantPropsPath(variantId: string): string {
-  return `public/generated/${variantId}.json`;
+export function isSafeVariantId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-z0-9-]+$/.test(value);
 }
 
-export function getVariantOutputPath(variantId: string): string {
-  return `out-${variantId}.mp4`;
+export function getCompanyScopedVariantId(
+  companyId: CompanyId,
+  variantId: string,
+): string {
+  return `${companyId}-${variantId}`;
+}
+
+export function getVariantPropsPath(
+  companyId: CompanyId,
+  variantId: string,
+): string {
+  return `public/generated/${getCompanyScopedVariantId(companyId, variantId)}.json`;
+}
+
+export function getVariantOutputPath(
+  companyId: CompanyId,
+  variantId: string,
+): string {
+  return `public/generated/renders/${getCompanyScopedVariantId(companyId, variantId)}.mp4`;
 }

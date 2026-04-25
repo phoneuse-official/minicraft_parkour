@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { getCompanyConfig } from "@/config/brand";
 import { appendHistoryEntry } from "@/lib/history";
 import { rewriteLinkedinPostToViralScripts } from "@/lib/viralRewrite";
 import type { ViralRewriteRequest } from "@/lib/types";
@@ -25,8 +26,17 @@ export async function POST(req: Request) {
     );
   }
 
+  const company = getCompanyConfig(body.companyId);
+  if (!company) {
+    return NextResponse.json(
+      { error: "`companyId` must be one of: interviewcoder, cluely." },
+      { status: 400 },
+    );
+  }
+
   try {
     const response = await rewriteLinkedinPostToViralScripts(
+      company,
       body.post,
       body.mode ?? "full",
       body.intensity ?? "normal",

@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "studio": "remotion studio remotion/index.ts",
-    "render": "remotion render remotion/index.ts Main out.mp4 --props=./public/generated/latest.json"
+    "render": "remotion render remotion/index.ts Main out.mp4"
   },
   "dependencies": {
     "@remotion/bundler": "^4.0.447",

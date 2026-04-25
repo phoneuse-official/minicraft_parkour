@@ -93,5 +93,10 @@ export function toFrameSegments(
       captionGroups,
     };
   });
-  return { fps: 30, segments };
+  return {
+    fps: 30,
+    companyId: resp.companyId,
+    companyAssetFolder: resp.companyAssetFolder,
+    segments,
+  };
 }

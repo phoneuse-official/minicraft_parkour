@@ -2,7 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Player } from "@remotion/player";
-import { BRAND_CONFIG } from "@/config/brand";
+import {
+  COMPANY_CONFIGS,
+  DEFAULT_COMPANY_ID,
+  type CompanyId,
+} from "@/config/brand";
 import { MainComposition } from "@/remotion/MainComposition";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import type { VideoVariant } from "@/lib/variant";
@@ -14,20 +18,9 @@ import type {
   ViralRewriteResponse,
 } from "@/lib/types";
 
-const DEFAULT_SCRIPT = `Peter: YC just put CodeWisp on the top DevTech list.
-Stewie: Great. Another startup with a landing page and a prayer.
-Peter: Wrong. You describe a game and it turns into a playable browser game.
-Stewie: So no engine setup, no asset pipeline, no prototype hell?
-Peter: Exactly. Try CodeWisp and build your first game in minutes.`;
-
-const DEFAULT_LINKEDIN_URL =
-  "https://www.linkedin.com/posts/timsuzman_congratulations-to-the-top-12-devtech-startups-activity-7440454815660363776-NqGi";
-
-const DEFAULT_MANUAL_POST = `Most people never try to build a browser game because the tooling feels too heavy.
-
-You need an engine, assets, scripting, and enough patience to survive setup before the game is even playable.
-
-CodeWisp changes that by letting you describe the game you want in plain English and turn it into a playable web game in minutes.`;
+const COMPANY_OPTIONS = Object.values(COMPANY_CONFIGS);
+const SINGLE_PREVIEW_VARIANT_ID = "single-preview";
+const DEFAULT_COMPANY = COMPANY_CONFIGS[DEFAULT_COMPANY_ID];
 
 type UiState =
   | { kind: "idle" }
@@ -83,11 +76,14 @@ type CopyState = {
 };
 
 export default function Home() {
-  const [linkedinUrl, setLinkedinUrl] = useState(DEFAULT_LINKEDIN_URL);
-  const [manualPost, setManualPost] = useState(DEFAULT_MANUAL_POST);
-  const [manualAuthor, setManualAuthor] = useState(BRAND_CONFIG.defaultAuthor);
-  const [manualCompany, setManualCompany] = useState(BRAND_CONFIG.defaultCompany);
-  const [script, setScript] = useState(DEFAULT_SCRIPT);
+  const [selectedCompanyId, setSelectedCompanyId] =
+    useState<CompanyId>(DEFAULT_COMPANY_ID);
+  const activeCompany = COMPANY_CONFIGS[selectedCompanyId];
+  const [linkedinUrl, setLinkedinUrl] = useState(DEFAULT_COMPANY.defaultLinkedinUrl);
+  const [manualPost, setManualPost] = useState(DEFAULT_COMPANY.defaultManualPost);
+  const [manualAuthor, setManualAuthor] = useState(DEFAULT_COMPANY.defaultAuthor);
+  const [manualCompany, setManualCompany] = useState(DEFAULT_COMPANY.defaultCompany);
+  const [script, setScript] = useState(DEFAULT_COMPANY.defaultScript);
   const [state, setState] = useState<UiState>({ kind: "idle" });
   const [renderState, setRenderState] = useState<RenderState>({ kind: "idle" });
   const [playingAudio, setPlayingAudio] = useState<PlayingAudioState>(null);
@@ -99,6 +95,24 @@ export default function Home() {
   const [variantCards, setVariantCards] = useState<VariantCard[]>([]);
   const [renderQueue, setRenderQueue] = useState<string[]>([]);
   const [activeRenderVariantId, setActiveRenderVariantId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const company = COMPANY_CONFIGS[selectedCompanyId];
+    setLinkedinUrl(company.defaultLinkedinUrl);
+    setManualPost(company.defaultManualPost);
+    setManualAuthor(company.defaultAuthor);
+    setManualCompany(company.defaultCompany);
+    setScript(company.defaultScript);
+    setState({ kind: "idle" });
+    setRenderState({ kind: "idle" });
+    setExtractState({ kind: "idle" });
+    setRewriteState({ kind: "idle" });
+    setVariantCards([]);
+    setRenderQueue([]);
+    setActiveRenderVariantId(null);
+    setPlayingAudio(null);
+    setRegeneratingSegmentId(null);
+  }, [selectedCompanyId]);
 
   useEffect(() => {
     if (!copyState.value) {
@@ -171,6 +185,7 @@ export default function Home() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          companyId: selectedCompanyId,
           post,
           mode: "hooks-only",
           intensity: "aggressive",
@@ -192,7 +207,7 @@ export default function Home() {
     } finally {
       setHooksOnlyBusy(false);
     }
-  }, [extractState, linkedinUrl, manualAuthor, manualCompany, manualPost]);
+  }, [extractState, linkedinUrl, manualAuthor, manualCompany, manualPost, selectedCompanyId]);
 
   const handleUseVariant = useCallback((nextScript: string) => {
     setScript(nextScript);
@@ -219,6 +234,7 @@ export default function Home() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            companyId: selectedCompanyId,
             script: variant.script,
             sourceUrl: extractState.kind === "ready" ? extractState.post.sourceUrl : linkedinUrl,
             postText: extractState.kind === "ready" ? extractState.post.postText : manualPost,
@@ -345,7 +361,7 @@ export default function Home() {
         });
       }
     },
-    [extractState, linkedinUrl, manualPost],
+    [extractState, linkedinUrl, manualPost, selectedCompanyId],
   );
 
   const handleRewrite = useCallback(async () => {
@@ -383,6 +399,7 @@ export default function Home() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          companyId: selectedCompanyId,
           post,
           mode: "full",
           intensity: "aggressive",
@@ -461,7 +478,7 @@ export default function Home() {
       const message = error instanceof Error ? error.message : String(error);
       setRewriteState({ kind: "error", message });
     }
-  }, [extractState, generateVariantPreview, linkedinUrl, manualAuthor, manualCompany, manualPost]);
+  }, [extractState, generateVariantPreview, linkedinUrl, manualAuthor, manualCompany, manualPost, selectedCompanyId]);
 
   const getRecommendedVariant = useCallback(() => {
     if (rewriteState.kind !== "ready") {
@@ -493,6 +510,8 @@ export default function Home() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          companyId: selectedCompanyId,
+          variantId: SINGLE_PREVIEW_VARIANT_ID,
           script,
           sourceUrl:
             extractState.kind === "ready" ? extractState.post.sourceUrl : linkedinUrl,
@@ -560,7 +579,7 @@ export default function Home() {
       const message = error instanceof Error ? error.message : String(error);
       setState({ kind: "error", message });
     }
-  }, [extractState, linkedinUrl, manualPost, script]);
+  }, [extractState, linkedinUrl, manualPost, script, selectedCompanyId]);
 
   const handleRegenerateSegment = useCallback(
     async (lineNumber: number, replacementText: string, segmentId: string) => {
@@ -570,6 +589,8 @@ export default function Home() {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            companyId: selectedCompanyId,
+            variantId: SINGLE_PREVIEW_VARIANT_ID,
             script,
             lineNumber,
             replacementText,
@@ -594,7 +615,7 @@ export default function Home() {
         setRegeneratingSegmentId(null);
       }
     },
-    [extractState, linkedinUrl, manualPost, script],
+    [extractState, linkedinUrl, manualPost, script, selectedCompanyId],
   );
 
   const handleRenderVariant = useCallback(
@@ -626,7 +647,7 @@ export default function Home() {
         const res = await fetch("/api/render", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ variantId }),
+          body: JSON.stringify({ companyId: selectedCompanyId, variantId }),
         });
 
         if (!res.ok || !res.body) {
@@ -705,7 +726,7 @@ export default function Home() {
         setActiveRenderVariantId(null);
       }
     },
-    [activeRenderVariantId],
+    [activeRenderVariantId, selectedCompanyId],
   );
 
   useEffect(() => {
@@ -723,7 +744,14 @@ export default function Home() {
     setRenderState({ kind: "rendering", progress: 0, stage: "starting" });
 
     try {
-      const res = await fetch("/api/render", { method: "POST" });
+      const res = await fetch("/api/render", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          companyId: selectedCompanyId,
+          variantId: SINGLE_PREVIEW_VARIANT_ID,
+        }),
+      });
       if (!res.ok || !res.body) {
         const ct = res.headers.get("content-type") ?? "";
         const message = ct.includes("application/json")
@@ -786,7 +814,7 @@ export default function Home() {
       const message = error instanceof Error ? error.message : String(error);
       setRenderState({ kind: "error", message });
     }
-  }, [state]);
+  }, [selectedCompanyId, state]);
 
   const totalFrames = useMemo(() => {
     if (state.kind !== "ready") return 1;
@@ -841,6 +869,59 @@ export default function Home() {
 
   return (
     <main className="min-h-screen bg-zinc-950 px-6 py-10 text-zinc-100">
+      <section className="mx-auto mb-6 max-w-7xl rounded-3xl border border-zinc-800 bg-zinc-900/70 p-5 shadow-2xl shadow-black/30">
+        <div className="mb-4 flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
+          <div>
+            <p className="text-xs uppercase tracking-[0.28em] text-yellow-400">
+              Company Selector
+            </p>
+            <h2 className="mt-1 text-2xl font-bold tracking-tight">
+              Choose the brand before generating.
+            </h2>
+          </div>
+          <p className="max-w-xl text-sm leading-6 text-zinc-400">
+            Scripts, CTA codes, generated audio, render files, and Peter&apos;s image
+            are scoped to the selected company.
+          </p>
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">
+          {COMPANY_OPTIONS.map((company) => {
+            const selected = company.id === selectedCompanyId;
+            return (
+              <button
+                key={company.id}
+                type="button"
+                onClick={() => setSelectedCompanyId(company.id)}
+                className={`rounded-2xl border p-4 text-left transition ${
+                  selected
+                    ? "border-yellow-400 bg-yellow-400 text-black"
+                    : "border-zinc-800 bg-zinc-950/80 text-zinc-100 hover:border-yellow-400/60"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-lg font-black">{company.name}</span>
+                  <span
+                    className={`rounded-full px-2.5 py-1 text-xs font-bold ${
+                      selected
+                        ? "bg-black text-yellow-300"
+                        : "bg-zinc-800 text-yellow-300"
+                    }`}
+                  >
+                    {company.discountCode}
+                  </span>
+                </div>
+                <p
+                  className={`mt-2 text-sm leading-5 ${
+                    selected ? "text-black/75" : "text-zinc-400"
+                  }`}
+                >
+                  Peter asset: /public/assets/{company.assetFolder}/peter.jpg
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </section>
       <div className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-[1.15fr_0.85fr]">
         <section className="flex flex-col gap-6">
           <header className="space-y-3">
@@ -858,9 +939,12 @@ export default function Home() {
               <span className="uppercase tracking-[0.18em] text-yellow-300">
                 Configured For
               </span>
-              <span>{BRAND_CONFIG.name}</span>
+              <span>{activeCompany.name}</span>
               <span className="text-yellow-200/70">
-                Assets: /public/assets/{BRAND_CONFIG.assetFolder}
+                Assets: /public/assets/{activeCompany.assetFolder}
+              </span>
+              <span className="text-yellow-200/70">
+                CTA: {activeCompany.discountCode}
               </span>
             </div>
           </header>
@@ -1071,10 +1155,10 @@ export default function Home() {
                       <div className="mt-4 flex flex-wrap gap-3">
                         <button
                           onClick={() => void handleRegenerateHooks()}
-                          disabled={hooksOnlyBusy || rewriteState.kind === "loading"}
+                          disabled={hooksOnlyBusy}
                           className="inline-flex items-center justify-center rounded-xl border border-yellow-400 px-4 py-2 text-sm font-bold text-yellow-400 transition hover:bg-yellow-400 hover:text-black disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          {hooksOnlyBusy || rewriteState.kind === "loading"
+                          {hooksOnlyBusy
                             ? "Regenerating hooks..."
                             : "Regenerate hooks only"}
                         </button>
@@ -1275,7 +1359,7 @@ export default function Home() {
                 {renderState.kind === "rendered" && (
                   <a
                     key={renderState.at}
-                    href={`/api/render/file?t=${renderState.at}`}
+                    href={`/api/render/file?companyId=${selectedCompanyId}&variantId=${SINGLE_PREVIEW_VARIANT_ID}&t=${renderState.at}`}
                     download
                     className="inline-flex items-center justify-center rounded-xl border border-yellow-400 bg-transparent px-5 py-2.5 text-sm font-bold text-yellow-400 transition hover:bg-yellow-400 hover:text-black"
                   >
@@ -1417,7 +1501,7 @@ export default function Home() {
                         {card.render.kind === "rendered" && (
                           <a
                             key={`${card.variant.id}-${card.render.at}`}
-                            href={`/api/render/file?variantId=${card.variant.id}&t=${card.render.at}`}
+                            href={`/api/render/file?companyId=${selectedCompanyId}&variantId=${card.variant.id}&t=${card.render.at}`}
                             download
                             className="inline-flex items-center justify-center rounded-xl border border-green-400 px-4 py-2 text-sm font-bold text-green-400 transition hover:bg-green-400 hover:text-black"
                           >

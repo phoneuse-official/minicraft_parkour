@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { getCompanyConfig } from "@/config/brand";
 import { getCharacter } from "@/config/characters";
 import { resolveSegmentDurationSec } from "@/lib/audioTiming";
 import { resolveBrollForSegment } from "@/lib/broll";
@@ -11,6 +12,7 @@ import { planSegments } from "@/lib/planner";
 import { normalizeForMatch, parseScript, ScriptParseError } from "@/lib/parseScript";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import type { GenerateResponse, InputSegment, RenderedSegment } from "@/lib/types";
+import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
 import { transcribeWords } from "@/lib/whisper";
 
 export const dynamic = "force-dynamic";
@@ -95,7 +97,15 @@ function resolveHighlightIndices(
 }
 
 export async function PATCH(req: Request) {
-  let body: { script?: string; lineNumber?: number; replacementText?: string; sourceUrl?: string; postText?: string };
+  let body: {
+    companyId?: unknown;
+    variantId?: unknown;
+    script?: string;
+    lineNumber?: number;
+    replacementText?: string;
+    sourceUrl?: string;
+    postText?: string;
+  };
   try {
     body = await req.json();
   } catch {
@@ -105,6 +115,23 @@ export async function PATCH(req: Request) {
   if (!body.script || typeof body.lineNumber !== "number" || !body.replacementText) {
     return NextResponse.json({ error: "`script`, `lineNumber`, and `replacementText` are required." }, { status: 400 });
   }
+
+  const company = getCompanyConfig(body.companyId);
+  if (!company) {
+    return NextResponse.json(
+      { error: "`companyId` must be one of: interviewcoder, cluely." },
+      { status: 400 },
+    );
+  }
+
+  if (!isSafeVariantId(body.variantId)) {
+    return NextResponse.json(
+      { error: "`variantId` must be a lowercase slug." },
+      { status: 400 },
+    );
+  }
+
+  const scopedVariantId = getCompanyScopedVariantId(company.id, body.variantId);
 
   const lines = body.script.split(/\r?\n/);
   if (body.lineNumber < 1 || body.lineNumber > lines.length) {
@@ -138,7 +165,7 @@ export async function PATCH(req: Request) {
     }
 
     const mp3 = await synthesizeSpeech({ text: spokenText, voice: character.voice });
-    const fileName = `seg-${String(index).padStart(3, "0")}.mp3`;
+    const fileName = `seg-${scopedVariantId}-${String(index).padStart(3, "0")}.mp3`;
     await writeFile(path.join(GENERATED_DIR, fileName), mp3);
     const audioUrl = `/generated/${fileName}`;
 
@@ -152,7 +179,13 @@ export async function PATCH(req: Request) {
     }));
 
     const durationSec = resolveSegmentDurationSec(words);
-    const broll = await resolveBrollForSegment({ segment, words, durationSec, usedBrollUrls });
+    const broll = await resolveBrollForSegment({
+      company,
+      segment,
+      words,
+      durationSec,
+      usedBrollUrls,
+    });
     if (broll?.url) {
       usedBrollUrls.add(broll.url);
     }
@@ -172,9 +205,18 @@ export async function PATCH(req: Request) {
     });
   }
 
-  const response: GenerateResponse = { fps: 30, segments: rendered };
-  await writeFile(path.join(GENERATED_DIR, "latest.json"), JSON.stringify(toFrameSegments(response), null, 2));
+  const response: GenerateResponse = {
+    fps: 30,
+    companyId: company.id,
+    companyAssetFolder: company.assetFolder,
+    segments: rendered,
+  };
+  await writeFile(
+    path.join(GENERATED_DIR, `${scopedVariantId}.json`),
+    JSON.stringify(toFrameSegments(response), null, 2),
+  );
   await updateHistorySelection({
+    companyId: company.id,
     sourceUrl: body.sourceUrl ?? null,
     postText: body.postText ?? null,
     selectedScript: nextScript,

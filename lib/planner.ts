@@ -275,6 +275,7 @@ export async function planSegments(
         brollPlan = {
           decisionSource: "manual",
           searchQuery: "",
+          reactionQuery: "",
           generationPrompt: "",
           anchorPhrase: sanitizeAnchorPhrase(
             planned?.brollAnchorPhrase ?? "",

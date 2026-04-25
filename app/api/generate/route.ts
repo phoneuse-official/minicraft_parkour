@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { getCompanyConfig } from "@/config/brand";
 import { parseScript, ScriptParseError, normalizeForMatch } from "@/lib/parseScript";
 import { synthesizeSpeech } from "@/lib/elevenlabs";
 import { transcribeWords } from "@/lib/whisper";
@@ -10,6 +11,7 @@ import { toFrameSegments } from "@/lib/toFrameSegments";
 import { planSegments } from "@/lib/planner";
 import { resolveBrollForSegment } from "@/lib/broll";
 import { updateHistorySelection } from "@/lib/history";
+import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
 import type { GenerateResponse, InputSegment, RenderedSegment } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -132,7 +134,14 @@ function encodeSse(event: string, data: unknown): Uint8Array {
 }
 
 export async function POST(req: Request) {
-  let body: { script?: string; sourceUrl?: string; postText?: string; variantId?: string; enableBroll?: boolean };
+  let body: {
+    companyId?: unknown;
+    script?: string;
+    sourceUrl?: string;
+    postText?: string;
+    variantId?: unknown;
+    enableBroll?: boolean;
+  };
   try {
     body = await req.json();
   } catch {
@@ -148,10 +157,26 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
+  const script = body.script;
+
+  const company = getCompanyConfig(body.companyId);
+  if (!company) {
+    return NextResponse.json(
+      { error: "`companyId` must be one of: interviewcoder, cluely." },
+      { status: 400 },
+    );
+  }
+
+  if (!isSafeVariantId(body.variantId)) {
+    return NextResponse.json(
+      { error: "`variantId` must be a lowercase slug." },
+      { status: 400 },
+    );
+  }
 
   let parsed: InputSegment[];
   try {
-    parsed = parseScript(body.script);
+    parsed = parseScript(script);
   } catch (error) {
     if (error instanceof ScriptParseError) {
       return NextResponse.json(
@@ -173,7 +198,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const variantId = body.variantId ?? "latest";
+  const scopedVariantId = getCompanyScopedVariantId(company.id, body.variantId);
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -212,7 +237,7 @@ export async function POST(req: Request) {
                 voice: character.voice,
               });
 
-              const fileName = `seg-${variantId}-${String(index).padStart(3, "0")}.mp3`;
+              const fileName = `seg-${scopedVariantId}-${String(index).padStart(3, "0")}.mp3`;
               const filePath = path.join(GENERATED_DIR, fileName);
               await writeFile(filePath, mp3);
               const audioUrl = `/generated/${fileName}`;
@@ -244,6 +269,7 @@ export async function POST(req: Request) {
                     segment,
                     words,
                     durationSec,
+                    company,
                     usedBrollUrls: new Set(usedBrollUrls),
                   });
 
@@ -276,19 +302,20 @@ export async function POST(req: Request) {
 
         const response: GenerateResponse = {
           fps: 30,
+          companyId: company.id,
+          companyAssetFolder: company.assetFolder,
           segments: rendered.filter((segment): segment is RenderedSegment => segment !== null),
         };
 
         const frameProps = toFrameSegments(response);
-        const variantFileName = `${body.variantId ?? "latest"}.json`;
+        const variantFileName = `${scopedVariantId}.json`;
         const variantPath = path.join(GENERATED_DIR, variantFileName);
         await writeFile(variantPath, JSON.stringify(frameProps, null, 2));
-        const latestPath = path.join(GENERATED_DIR, "latest.json");
-        await writeFile(latestPath, JSON.stringify(frameProps, null, 2));
         await updateHistorySelection({
+          companyId: company.id,
           sourceUrl: body.sourceUrl ?? null,
           postText: body.postText ?? null,
-          selectedScript: body.script,
+          selectedScript: script,
         });
 
         send("done", response);

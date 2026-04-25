@@ -1,9 +1,14 @@
 import path from "node:path";
 import os from "node:os";
-import { readFile, stat, cp } from "node:fs/promises";
+import { cp, mkdir, readFile, stat } from "node:fs/promises";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
+import { getCompanyConfig } from "@/config/brand";
 import type { MainCompositionInputProps } from "@/lib/types";
+import {
+  getCompanyScopedVariantId,
+  isSafeVariantId,
+} from "@/lib/variant";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -31,30 +36,52 @@ async function loadInputProps(filePath: string): Promise<MainCompositionInputPro
 }
 
 export async function POST(req: Request) {
-  let body: { quality?: "draft" | "final" } = {};
+  let body: { companyId?: unknown; variantId?: unknown; quality?: "draft" | "final" } = {};
   try {
-    body = (await req.json()) as { quality?: "draft" | "final" };
+    body = (await req.json()) as {
+      companyId?: unknown;
+      variantId?: unknown;
+      quality?: "draft" | "final";
+    };
   } catch {
   }
 
+  const company = getCompanyConfig(body.companyId);
+  if (!company) {
+    return Response.json(
+      { error: "`companyId` must be one of: interviewcoder, cluely." },
+      { status: 400 },
+    );
+  }
+
+  if (!isSafeVariantId(body.variantId)) {
+    return Response.json(
+      { error: "`variantId` must be a lowercase slug." },
+      { status: 400 },
+    );
+  }
+
   const quality = body.quality === "draft" ? "draft" : "final";
-  const variantId =
-    typeof (body as { variantId?: string }).variantId === "string"
-      ? (body as { variantId?: string }).variantId ?? "latest"
-      : "latest";
+  const scopedVariantId = getCompanyScopedVariantId(company.id, body.variantId);
   const inputPropsPath = path.join(
     process.cwd(),
     "public",
     "generated",
-    `${variantId}.json`,
+    `${scopedVariantId}.json`,
   );
-  const outputPath = path.join(process.cwd(), `out-${variantId}.mp4`);
+  const outputPath = path.join(
+    process.cwd(),
+    "public",
+    "generated",
+    "renders",
+    `${scopedVariantId}.mp4`,
+  );
 
   try {
     await stat(inputPropsPath);
   } catch {
     return Response.json(
-      { error: `Generate variant ${variantId} first — no props found.` },
+      { error: `Generate variant ${body.variantId} first — no props found.` },
       { status: 400 },
     );
   }
@@ -76,6 +103,11 @@ export async function POST(req: Request) {
 
       try {
         const inputProps = await loadInputProps(inputPropsPath);
+        if (inputProps.companyId !== company.id) {
+          throw new Error(
+            `Generated props belong to ${inputProps.companyId}, not ${company.id}.`,
+          );
+        }
 
         if (!g.__remotionBundleUrl) {
           send("progress", { progress: 0, stage: "bundling" });
@@ -109,6 +141,7 @@ export async function POST(req: Request) {
         });
 
         send("progress", { progress: 0.05, stage: "rendering" });
+        await mkdir(path.dirname(outputPath), { recursive: true });
         await renderMedia({
           composition,
           serveUrl: g.__remotionBundleUrl,

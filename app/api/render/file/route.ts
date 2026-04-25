@@ -2,6 +2,8 @@ import path from "node:path";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { Readable } from "node:stream";
+import { getCompanyConfig } from "@/config/brand";
+import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -16,8 +18,30 @@ function formatMtimeStamp(date: Date): string {
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
-  const variantId = searchParams.get("variantId") ?? "latest";
-  const outputPath = path.join(process.cwd(), `out-${variantId}.mp4`);
+  const company = getCompanyConfig(searchParams.get("companyId"));
+  if (!company) {
+    return Response.json(
+      { error: "`companyId` must be one of: interviewcoder, cluely." },
+      { status: 400 },
+    );
+  }
+
+  const variantId = searchParams.get("variantId");
+  if (!isSafeVariantId(variantId)) {
+    return Response.json(
+      { error: "`variantId` must be a lowercase slug." },
+      { status: 400 },
+    );
+  }
+
+  const scopedVariantId = getCompanyScopedVariantId(company.id, variantId);
+  const outputPath = path.join(
+    process.cwd(),
+    "public",
+    "generated",
+    "renders",
+    `${scopedVariantId}.mp4`,
+  );
 
   let stats;
   try {
@@ -29,7 +53,7 @@ export async function GET(req: Request) {
     );
   }
 
-  const filename = `brainrot-${formatMtimeStamp(stats.mtime)}.mp4`;
+  const filename = `brainrot-${company.id}-${variantId}-${formatMtimeStamp(stats.mtime)}.mp4`;
   const nodeStream = createReadStream(outputPath);
   const webStream = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>;
 
