@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Player } from "@remotion/player";
+import { BRAND_CONFIG } from "@/config/brand";
 import { MainComposition } from "@/remotion/MainComposition";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import type { VideoVariant } from "@/lib/variant";
@@ -13,19 +14,20 @@ import type {
   ViralRewriteResponse,
 } from "@/lib/types";
 
-const DEFAULT_SCRIPT = `Hey Stewie, check out this crazy app.
-What is this absolute madness?
-It writes brainrot videos for you.
-Now the phone screen turns bright red and everything melts down.`;
+const DEFAULT_SCRIPT = `Peter: YC just put CodeWisp on the top DevTech list.
+Stewie: Great. Another startup with a landing page and a prayer.
+Peter: Wrong. You describe a game and it turns into a playable browser game.
+Stewie: So no engine setup, no asset pipeline, no prototype hell?
+Peter: Exactly. Try CodeWisp and build your first game in minutes.`;
 
 const DEFAULT_LINKEDIN_URL =
-  "https://www.linkedin.com/posts/linkedin_no-is-a-complete-sentence-activity-7247998907798978560-J_hB";
+  "https://www.linkedin.com/posts/timsuzman_congratulations-to-the-top-12-devtech-startups-activity-7440454815660363776-NqGi";
 
-const DEFAULT_MANUAL_POST = `Most people think the highest-paying jobs come from switching companies constantly.
+const DEFAULT_MANUAL_POST = `Most people never try to build a browser game because the tooling feels too heavy.
 
-But one of the biggest compensation unlocks is understanding your level, market band, and negotiation leverage before the offer stage.
+You need an engine, assets, scripting, and enough patience to survive setup before the game is even playable.
 
-If you wait until the final round to figure this out, you are already behind.`;
+CodeWisp changes that by letting you describe the game you want in plain English and turn it into a playable web game in minutes.`;
 
 type UiState =
   | { kind: "idle" }
@@ -83,8 +85,8 @@ type CopyState = {
 export default function Home() {
   const [linkedinUrl, setLinkedinUrl] = useState(DEFAULT_LINKEDIN_URL);
   const [manualPost, setManualPost] = useState(DEFAULT_MANUAL_POST);
-  const [manualAuthor, setManualAuthor] = useState("Levels.fyi");
-  const [manualCompany, setManualCompany] = useState("Levels.fyi");
+  const [manualAuthor, setManualAuthor] = useState(BRAND_CONFIG.defaultAuthor);
+  const [manualCompany, setManualCompany] = useState(BRAND_CONFIG.defaultCompany);
   const [script, setScript] = useState(DEFAULT_SCRIPT);
   const [state, setState] = useState<UiState>({ kind: "idle" });
   const [renderState, setRenderState] = useState<RenderState>({ kind: "idle" });
@@ -852,6 +854,15 @@ export default function Home() {
               1. Paste a LinkedIn URL or post text. 2. Generate Peter and Stewie
               scripts. 3. Compare 4 video variants and render the winners.
             </p>
+            <div className="inline-flex flex-wrap items-center gap-2 rounded-full border border-yellow-400/40 bg-yellow-400/10 px-4 py-2 text-xs font-medium text-yellow-100">
+              <span className="uppercase tracking-[0.18em] text-yellow-300">
+                Configured For
+              </span>
+              <span>{BRAND_CONFIG.name}</span>
+              <span className="text-yellow-200/70">
+                Assets: /public/assets/{BRAND_CONFIG.assetFolder}
+              </span>
+            </div>
           </header>
 
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5">

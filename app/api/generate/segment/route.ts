@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { getCharacter } from "@/config/characters";
+import { resolveSegmentDurationSec } from "@/lib/audioTiming";
 import { resolveBrollForSegment } from "@/lib/broll";
 import { synthesizeSpeech } from "@/lib/elevenlabs";
 import { updateHistorySelection } from "@/lib/history";
@@ -15,8 +16,6 @@ import { transcribeWords } from "@/lib/whisper";
 export const dynamic = "force-dynamic";
 
 const GENERATED_DIR = path.join(process.cwd(), "public", "generated");
-const TAIL_PADDING_SEC = 0.45;
-const INTER_SEGMENT_PAUSE_SEC = 0.2;
 const HIGHLIGHT_COLORS = ["#EF4444", "#22C55E", "#3B82F6", "#F59E0B", "#A855F7"];
 
 function stripJunkTokens(text: string): string {
@@ -152,7 +151,7 @@ export async function PATCH(req: Request) {
       highlightColor: highlightIndices.get(wordIndex),
     }));
 
-    const durationSec = words[words.length - 1].end + TAIL_PADDING_SEC + INTER_SEGMENT_PAUSE_SEC;
+    const durationSec = resolveSegmentDurationSec(words);
     const broll = await resolveBrollForSegment({ segment, words, durationSec, usedBrollUrls });
     if (broll?.url) {
       usedBrollUrls.add(broll.url);

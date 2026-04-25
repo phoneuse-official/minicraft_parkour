@@ -5,6 +5,7 @@ import { parseScript, ScriptParseError, normalizeForMatch } from "@/lib/parseScr
 import { synthesizeSpeech } from "@/lib/elevenlabs";
 import { transcribeWords } from "@/lib/whisper";
 import { getCharacter } from "@/config/characters";
+import { resolveSegmentDurationSec } from "@/lib/audioTiming";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import { planSegments } from "@/lib/planner";
 import { resolveBrollForSegment } from "@/lib/broll";
@@ -14,8 +15,6 @@ import type { GenerateResponse, InputSegment, RenderedSegment } from "@/lib/type
 export const dynamic = "force-dynamic";
 
 const GENERATED_DIR = path.join(process.cwd(), "public", "generated");
-const TAIL_PADDING_SEC = 0.45;
-const INTER_SEGMENT_PAUSE_SEC = 0.2;
 const HIGHLIGHT_COLORS = ["#EF4444", "#22C55E", "#3B82F6", "#F59E0B", "#A855F7"];
 const GENERATE_CONCURRENCY = 3;
 
@@ -230,8 +229,7 @@ export async function POST(req: Request) {
                 highlightColor: highlightIndices.get(wordIndex),
               }));
 
-              const durationSec =
-                words[words.length - 1].end + TAIL_PADDING_SEC + INTER_SEGMENT_PAUSE_SEC;
+              const durationSec = resolveSegmentDurationSec(words);
 
               send("progress", {
                 stage: "broll",

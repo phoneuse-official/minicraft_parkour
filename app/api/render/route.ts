@@ -1,6 +1,6 @@
 import path from "node:path";
 import os from "node:os";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, stat, cp } from "node:fs/promises";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
 import type { MainCompositionInputProps } from "@/lib/types";
@@ -93,6 +93,13 @@ export async function POST(req: Request) {
             }),
           });
         }
+
+        // Sync dynamically generated assets into the cached bundle so the
+        // Remotion serve-handler can find b-roll, audio, and props at render time.
+        send("progress", { progress: 0.01, stage: "syncing assets" });
+        const srcGenDir = path.join(process.cwd(), "public", "generated");
+        const dstGenDir = path.join(g.__remotionBundleUrl!, "public", "generated");
+        await cp(srcGenDir, dstGenDir, { recursive: true, force: true });
 
         send("progress", { progress: 0.02, stage: "selecting" });
         const composition = await selectComposition({

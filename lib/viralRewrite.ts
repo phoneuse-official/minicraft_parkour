@@ -3,6 +3,7 @@ import "server-only";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
+import { BRAND_CONFIG, textMentionsBrand } from "@/config/brand";
 import { openaiStructuredOutput } from "./openai";
 import type { LinkedinPost, ViralRewriteResponse, ViralScriptVariant } from "./types";
 
@@ -39,6 +40,47 @@ type VariantQualityReport = {
   issues: string[];
 };
 
+function splitScriptLines(script: string): string[] {
+  return script
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function expectedSpeakerForIndex(index: number): "Peter" | "Stewie" {
+  return index % 2 === 0 ? "Peter" : "Stewie";
+}
+
+function formatDialogueLine(index: number, body: string): string {
+  const trimmed = body.trim().replace(/\s{2,}/g, " ");
+  const normalizedBody = /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+  return `${expectedSpeakerForIndex(index)}: ${normalizedBody}`;
+}
+
+function countWords(text: string): number {
+  return text.split(/\s+/).filter(Boolean).length;
+}
+
+function isBrandActionCtaLine(line: string): boolean {
+  const lower = line.toLowerCase();
+  const discountCode = BRAND_CONFIG.discountCode?.toLowerCase() ?? "";
+  return (
+    (hasBrandMention(line) ||
+      lower.includes(BRAND_CONFIG.followHandle.toLowerCase()) ||
+      (discountCode !== "" && lower.includes(discountCode))) &&
+    /(follow|visit|learn|watch|more|comment|use|code|off|try|build|play)/.test(lower)
+  );
+}
+
+function isBrandPayoffLine(line: string): boolean {
+  return (
+    hasBrandMention(line) &&
+    /(exactly|playable|browser game|game fast|turns|builds|ships|prototype|engine|publishes|helps)/.test(
+      line.toLowerCase(),
+    )
+  );
+}
+
 const MIN_DIALOGUE_LINES = 6;
 const MAX_DIALOGUE_LINES = 12;
 const MAX_WORDS_PER_LINE = 14;
@@ -46,20 +88,11 @@ const BRAINROT_HOOK_PATTERNS = [
   "Peter says something wildly confident and slightly wrong; Stewie instantly calls it out.",
   "Open with disbelief, shock, or a contrarian claim in the first line.",
   "Make the first two lines feel like the viewer walked into an argument halfway through.",
-  "Use a curiosity gap: hint at a painful mistake, salary surprise, or hidden truth.",
+  "Use a curiosity gap: hint at a painful mistake, high-stakes failure, or hidden truth.",
   "The hook should feel scroll-stopping, emotionally loaded, and impossible to ignore.",
 ];
 
-const LEVELSFYI_ANGLES = [
-  "salary shock",
-  "negotiation mistake",
-  "promotion truth",
-  "career myth",
-  "FAANG compensation surprise",
-  "job market reality check",
-  "interview mistake",
-  "hidden leveling insight",
-];
+const BRAND_ANGLES = BRAND_CONFIG.contentAngles;
 
 const HOOK_TEMPLATES_PATH = path.join(
   process.cwd(),
@@ -246,35 +279,157 @@ function sanitizeVariant(variant: RewriteVariant): ViralScriptVariant {
   };
 }
 
-function hasLevelsFyiMention(text: string): boolean {
-  return /levels\.fyi|levelsfyi/i.test(text);
+function hasBrandMention(text: string): boolean {
+  return textMentionsBrand(text);
 }
 
-function enforceLevelsFyiCta(variant: ViralScriptVariant): ViralScriptVariant {
-  if (hasLevelsFyiMention(variant.script)) {
+function sourceMentionsBrand(post: LinkedinPost): boolean {
+  return [post.authorName, post.companyName, post.postText].some(
+    (value) => typeof value === "string" && hasBrandMention(value),
+  );
+}
+
+function buildBrandBridgeQuestion(
+  post: LinkedinPost,
+  variant: ViralScriptVariant,
+): string {
+  const haystack = `${post.postText} ${variant.script}`.toLowerCase();
+
+  if (/(engine|unity|unreal|tooling|pipeline|asset|setup)/.test(haystack)) {
+    return `So ${BRAND_CONFIG.name} kills the engine pain and ships faster`;
+  }
+
+  if (/(prompt|plain english|describe|text-to-game|text to game|generate)/.test(haystack)) {
+    return `So I describe the game once and ${BRAND_CONFIG.name} builds it`;
+  }
+
+  if (/(game|games|browser|playable|level|enemy|mechanic|gamedev|game dev)/.test(haystack)) {
+    return `So ${BRAND_CONFIG.name} turns the idea into a playable game fast`;
+  }
+
+  if (/(yc|y combinator|startup|devtech|batch|demo day|launch)/.test(haystack)) {
+    return `So this is why ${BRAND_CONFIG.name} stood out in YC`;
+  }
+
+  return `So ${BRAND_CONFIG.name} lets me ship a game way faster`;
+}
+
+function buildBrandSolutionBody(
+  post: LinkedinPost,
+  variant: ViralScriptVariant,
+): string {
+  const haystack = `${post.postText} ${variant.script}`.toLowerCase();
+
+  if (
+    /(prompt|plain english|describe|text-to-game|text to game|generate)/.test(
+      haystack,
+    )
+  ) {
+    return `Exactly. ${BRAND_CONFIG.name} turns prompts into playable browser games`;
+  }
+
+  if (/(engine|unity|unreal|tooling|pipeline|asset|setup)/.test(haystack)) {
+    return `Exactly. ${BRAND_CONFIG.name} removes setup and lets you iterate fast`;
+  }
+
+  if (/(game|games|browser|playable|level|enemy|mechanic|gamedev|game dev)/.test(haystack)) {
+    return `Exactly. ${BRAND_CONFIG.name} gets you from idea to playable game fast`;
+  }
+
+  if (/(yc|y combinator|startup|devtech|batch|demo day|launch)/.test(haystack)) {
+    return `Exactly. ${BRAND_CONFIG.name} makes game creation feel instant`;
+  }
+
+  return `Exactly. ${BRAND_CONFIG.name} helps you build and publish games faster`;
+}
+
+function chooseCommentKeyword(post: LinkedinPost, variant: ViralScriptVariant): string {
+  const haystack = `${post.postText} ${variant.script}`.toLowerCase();
+
+  if (/(game|games|gamedev|game dev|playable|browser)/.test(haystack)) {
+    return "game";
+  }
+
+  if (/(prompt|prompts)/.test(haystack)) {
+    return "prompt";
+  }
+
+  if (/(yc|y combinator|startup|devtech|batch|demo day)/.test(haystack)) {
+    return "yc";
+  }
+
+  if (/(engine|unity|unreal|prototype|editor|tooling)/.test(haystack)) {
+    return "build";
+  }
+
+  if (/(tool|tools|ai)/.test(haystack)) {
+    return "tool";
+  }
+
+  return "game";
+}
+
+function buildBrandFinalCta(post: LinkedinPost, variant: ViralScriptVariant): string {
+  const haystack = `${post.postText} ${variant.script}`.toLowerCase();
+
+  if (/(guide|resource|repo|repository|thread|list|comment)/.test(haystack)) {
+    return `Comment ${chooseCommentKeyword(post, variant)} and follow ${BRAND_CONFIG.followHandle} for more`;
+  }
+
+  if (
+    BRAND_CONFIG.discountCode &&
+    /(discount|coupon|price|pricing|sale|off)/.test(haystack)
+  ) {
+    return `Use ${BRAND_CONFIG.discountCode} for 20% off on ${BRAND_CONFIG.name}`;
+  }
+
+  if (/(game|games|browser|playable|engine|prompt|prototype|build|creator|gamedev|game dev)/.test(haystack)) {
+    return BRAND_CONFIG.primaryCtaText;
+  }
+
+  return BRAND_CONFIG.followCtaText;
+}
+
+function stripTrailingActionCtaLines(lines: string[]): string[] {
+  const nextLines = [...lines];
+  while (nextLines.length > 0 && isBrandActionCtaLine(nextLines[nextLines.length - 1] ?? "")) {
+    nextLines.pop();
+  }
+  while (nextLines.length > 0 && isBrandPayoffLine(nextLines[nextLines.length - 1] ?? "")) {
+    nextLines.pop();
+  }
+  return nextLines;
+}
+
+function enforceBrandNarrative(
+  post: LinkedinPost,
+  variant: ViralScriptVariant,
+): ViralScriptVariant {
+  const lines = splitScriptLines(variant.script);
+  if (lines.length === 0) {
     return variant;
   }
 
-  const lines = variant.script
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const ctaLine = "Stewie: If you want the real numbers, go to Levels.fyi.";
-
-  const nextLines = [...lines];
-  if (nextLines.length >= MAX_DIALOGUE_LINES) {
-    nextLines[nextLines.length - 1] = ctaLine;
-  } else {
-    nextLines.push(ctaLine);
-  }
-
-  const nextCta = hasLevelsFyiMention(variant.cta)
+  const nextCta = hasBrandMention(variant.cta)
     ? variant.cta
-    : `${variant.cta} Visit Levels.fyi for more.`.trim();
+    : `${variant.cta} ${BRAND_CONFIG.ctaSuffix}`.trim();
+  const nextLines = stripTrailingActionCtaLines(lines);
+  const bridgeQuestion = buildBrandBridgeQuestion(post, variant);
+  const bridgeAnswer = buildBrandSolutionBody(post, variant);
+  const finalCta = buildBrandFinalCta(post, variant);
+  const tailLineCount = 3;
+  const maxBaseLines = MAX_DIALOGUE_LINES - tailLineCount;
+  const trimmedBaseLines =
+    nextLines.length > maxBaseLines ? nextLines.slice(0, maxBaseLines) : nextLines;
+  const rebuiltLines = [...trimmedBaseLines];
+
+  rebuiltLines.push(formatDialogueLine(rebuiltLines.length, bridgeQuestion));
+  rebuiltLines.push(formatDialogueLine(rebuiltLines.length, bridgeAnswer));
+  rebuiltLines.push(formatDialogueLine(rebuiltLines.length, finalCta));
 
   return {
     ...variant,
-    script: nextLines.join("\n"),
+    script: rebuiltLines.join("\n"),
     cta: nextCta,
   };
 }
@@ -311,7 +466,7 @@ function validateVariant(variant: ViralScriptVariant): VariantQualityReport {
 
   const tooLongLines = lines.filter((line) => {
     const body = line.replace(/^(Peter|Stewie):\s*/i, "");
-    return body.split(/\s+/).filter(Boolean).length > MAX_WORDS_PER_LINE;
+    return countWords(body) > MAX_WORDS_PER_LINE;
   });
   if (tooLongLines.length > 0) {
     issues.push("lines too long");
@@ -331,6 +486,13 @@ function validateVariant(variant: ViralScriptVariant): VariantQualityReport {
 
   const firstTwoLines = lines.slice(0, 2).join(" ").toLowerCase();
   const hookSignals = [
+    "nobody will tell you this",
+    "nobody'll tell you this",
+    "breaking news",
+    "what if i tell you",
+    "for research",
+    "stop",
+    "peter",
     "wait",
     "no way",
     "what",
@@ -463,6 +625,91 @@ function validateRelevance(post: LinkedinPost, variant: ViralScriptVariant): str
   return issues;
 }
 
+function validateBrandFit(post: LinkedinPost, variant: ViralScriptVariant): string[] {
+  const issues: string[] = [];
+  const lines = splitScriptLines(variant.script);
+  const bodyLines = lines.slice(0, -1);
+  const brandBodyLines = bodyLines.filter((line) => hasBrandMention(line));
+  const lastLine = lines[lines.length - 1] ?? "";
+  const openingLines = lines.slice(0, 2).join(" ");
+  const bridgeWindow = lines.slice(-3, -1);
+  const lowerScript = variant.script.toLowerCase();
+
+  if (brandBodyLines.length === 0) {
+    issues.push("brand is not woven into the body of the script");
+  }
+
+  if (hasBrandMention(lastLine) && brandBodyLines.length === 0) {
+    issues.push("brand mention only appears in the final CTA");
+  }
+
+  if (
+    brandBodyLines.length > 0 &&
+    !brandBodyLines.some((line) =>
+      /(use|using|turns|builds|gets|removes|ships|playable|browser|prototype|publish|helps|iterate)/.test(
+        line.toLowerCase(),
+      ),
+    )
+  ) {
+    issues.push("brand mention does not feel like the payoff");
+  }
+
+  if (!sourceMentionsBrand(post) && hasBrandMention(openingLines)) {
+    issues.push("brand appears too early in the opening hook");
+  }
+
+  if (
+    !bridgeWindow.some((line) =>
+      /(build|ship|prototype|playable|browser|game|creator|engine|startup|launch|iterate)/.test(
+        line.toLowerCase(),
+      ),
+    )
+  ) {
+    issues.push("missing the bridge from the outside hook to the product payoff");
+  }
+
+  if (!bridgeWindow.some((line) => hasBrandMention(line))) {
+    issues.push(`missing the ${BRAND_CONFIG.name} payoff before the CTA`);
+  }
+
+  if (!isBrandActionCtaLine(lastLine)) {
+    issues.push("ending is missing a clean brand CTA");
+  }
+
+  if (countWords(lastLine.replace(/^(Peter|Stewie):\s*/i, "")) > 10) {
+    issues.push("final CTA is too long");
+  }
+
+  if (
+    /(game|games|gamedev|game dev|browser|engine|prompt|creator|prototype|startup|devtool|dev tech)/.test(
+      post.postText.toLowerCase(),
+    ) &&
+    !hasBrandMention(lowerScript)
+  ) {
+    issues.push(`script misses the obvious ${BRAND_CONFIG.name} tie-in`);
+  }
+
+  return issues;
+}
+
+function buildValidationReport(
+  post: LinkedinPost,
+  variant: ViralScriptVariant,
+): VariantQualityReport {
+  const structural = validateVariant(variant);
+  const issues = [
+    ...structural.issues,
+    ...validateRelevance(post, variant),
+    ...validateBrandFit(post, variant),
+  ];
+
+  return {
+    ok: issues.length === 0,
+    score: Math.max(1, structural.score - (issues.length - structural.issues.length) * 2),
+    issues,
+  };
+}
+
 function buildPrompt(post: LinkedinPost, extraGuidance?: string): string {
   return [
     "You are turning a LinkedIn post into a short-form viral video script for a Minecraft parkour style video.",
@@ -484,16 +731,32 @@ function buildPrompt(post: LinkedinPost, extraGuidance?: string): string {
     "Keep the script tight, punchy, conversational, and emotionally sticky.",
     "The viewer should instantly feel surprise, curiosity, tension, or strong opinion.",
     "Make it eye-catching, high-conflict, and impossible to ignore.",
-    "Prefer conflict, disbelief, accusation, reversal, or salary/career shock over calm explanation.",
-    "The company is Levels.fyi, so the voice should feel sharp, credible, career-focused, and social-friendly.",
+    BRAND_CONFIG.contentFocusInstruction,
+    `The company is ${BRAND_CONFIG.name}, so the voice should feel ${BRAND_CONFIG.voiceDescription}.`,
+    BRAND_CONFIG.productDescription,
+    `${BRAND_CONFIG.name} must be part of the story, not a random sponsor mention.`,
+    `Successful ${BRAND_CONFIG.name}-friendly reels usually follow this structure:`,
+    "1. Open on an outside hook from the post: a startup ranking, product launch, creator pain, or tooling shift.",
+    "2. The second line should be skepticism, confusion, or pushback.",
+    "3. Use the middle to give 2 to 4 concrete details from the original post.",
+    "4. Then connect those details to creator outcomes like building, shipping, prototyping, or publishing faster.",
+    `5. Only after that should ${BRAND_CONFIG.name} appear as the payoff or unlock.`,
+    "6. End with one short CTA, usually try, follow, or comment keyword, not all three.",
+    `Do not open with ${BRAND_CONFIG.name} unless the original post is directly about ${BRAND_CONFIG.name}.`,
+    `Mention ${BRAND_CONFIG.name} before the last line and make it the payoff for the exact problem raised by the post.`,
+    `A strong bridge sounds like: "So ${BRAND_CONFIG.name} turns the idea into a playable game fast?"`,
+    `The last line should be a short CTA like "${BRAND_CONFIG.primaryCtaText}" or "${BRAND_CONFIG.followCtaText}"`,
+    "Do not bolt a generic CTA onto the end without teeing it up in the body of the script.",
     "Do not invent facts not grounded in the original post.",
     "Optimize for retention in a 20-45 second vertical video.",
     "Avoid long corporate phrasing, soft intros, and generic advice language.",
     "Do not write narration paragraphs. Write crisp back-and-forth dialogue.",
     "Brainrot hook patterns to emulate:",
     ...BRAINROT_HOOK_PATTERNS,
-    "Strong Levels.fyi content angles to choose from:",
-    ...LEVELSFYI_ANGLES,
+    `Strong ${BRAND_CONFIG.name} content angles to choose from:`,
+    ...BRAND_ANGLES,
+    "Example of smart brand integration:",
+    ...BRAND_CONFIG.integrationExample,
     "Return exactly 3 variants:",
     "1. strongest viral hook",
     "2. strongest educational angle",
@@ -711,26 +974,23 @@ export async function rewriteLinkedinPostToViralScripts(
 
     sanitizedVariants = result.variants
       .map(sanitizeVariant)
-      .map(enforceLevelsFyiCta)
+      .map((variant) => enforceBrandNarrative(post, variant))
       .map((variant) => {
-      const quality = validateVariant(variant);
-      const relevanceIssues = validateRelevance(post, variant);
-      return {
-        ...variant,
-        score: Math.max(1, Math.max(variant.score, quality.score) - relevanceIssues.length * 2),
-      };
+        const structural = validateVariant(variant);
+        const contextIssues = [
+          ...validateRelevance(post, variant),
+          ...validateBrandFit(post, variant),
+        ];
+        return {
+          ...variant,
+          score: Math.max(1, Math.max(variant.score, structural.score) - contextIssues.length * 2),
+        };
       });
     recommendedVariantId = result.recommendedVariantId;
 
     const reports = sanitizedVariants.map((variant) => ({
       variant,
-      report: {
-        ...validateVariant(variant),
-        issues: [
-          ...validateVariant(variant).issues,
-          ...validateRelevance(post, variant),
-        ],
-      },
+      report: buildValidationReport(post, variant),
     }));
 
     if (reports.every(({ report }) => report.ok)) {
