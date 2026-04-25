@@ -1,9 +1,47 @@
 // lib/toFrameSegments.ts
 import type {
+  FrameCaptionGroup,
   FrameSegment,
   GenerateResponse,
   MainCompositionInputProps,
 } from "./types";
+
+function groupWords(words: FrameSegment["words"]): FrameCaptionGroup[] {
+  const groups: FrameCaptionGroup[] = [];
+  let current: FrameSegment["words"] = [];
+
+  for (const word of words) {
+    const prev = current[current.length - 1];
+    const gap = prev ? word.startFrame - prev.endFrame : 0;
+    const shouldBreak =
+      current.length >= 3 ||
+      gap > 5 ||
+      /[.!?]$/.test(prev?.text ?? "");
+
+    if (current.length > 0 && shouldBreak) {
+      groups.push({
+        text: current.map((item) => item.text).join(" "),
+        startFrame: current[0].startFrame,
+        endFrame: current[current.length - 1].endFrame,
+        words: current,
+      });
+      current = [];
+    }
+
+    current.push(word);
+  }
+
+  if (current.length > 0) {
+    groups.push({
+      text: current.map((item) => item.text).join(" "),
+      startFrame: current[0].startFrame,
+      endFrame: current[current.length - 1].endFrame,
+      words: current,
+    });
+  }
+
+  return groups;
+}
 
 /**
  * Converts a server `GenerateResponse` (seconds-based) into Remotion
@@ -39,8 +77,10 @@ export function toFrameSegments(
         startFrame,
         endFrame,
         highlighted: w.highlighted,
+        highlightColor: w.highlightColor,
       };
     });
+    const captionGroups = groupWords(words);
     return {
       id: seg.id,
       lineNumber: seg.lineNumber,
@@ -50,7 +90,13 @@ export function toFrameSegments(
       durationInFrames,
       broll,
       words,
+      captionGroups,
     };
   });
-  return { fps: 30, segments };
+  return {
+    fps: 30,
+    companyId: resp.companyId,
+    companyAssetFolder: resp.companyAssetFolder,
+    segments,
+  };
 }

@@ -1,20 +1,26 @@
 // remotion/MainComposition.tsx
 import { AbsoluteFill, Sequence } from "remotion";
 import type { MainCompositionInputProps } from "@/lib/types";
+import { SEGMENT_OVERLAP_FRAMES } from "@/lib/audioTiming";
 import { BackgroundLayer } from "./BackgroundLayer";
 import { AudioLayer } from "./AudioLayer";
 import { CharacterLayer } from "./CharacterLayer";
 import { BRollLayer } from "./BRollLayer";
 import { CaptionLayer } from "./CaptionLayer";
+import { SfxLayer } from "./SfxLayer";
 
 export const MainComposition: React.FC<MainCompositionInputProps> = ({
+  companyAssetFolder,
   segments,
 }) => {
   const placedSegments = segments.map((seg, index) => ({
     ...seg,
     from: segments
       .slice(0, index)
-      .reduce((sum, current) => sum + current.durationInFrames, 0),
+      .reduce(
+        (sum, current) => sum + current.durationInFrames - SEGMENT_OVERLAP_FRAMES,
+        0,
+      ),
   }));
 
   return (
@@ -30,10 +36,17 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
           durationInFrames={seg.durationInFrames}
           name={`seg-${i}-${seg.speaker}`}
         >
-          <AudioLayer audioUrl={seg.audioUrl} />
+          <AudioLayer
+            audioUrl={seg.audioUrl}
+            durationInFrames={seg.durationInFrames}
+          />
+          <SfxLayer groups={seg.captionGroups} />
           {seg.broll && <BRollLayer broll={seg.broll} />}
-          <CharacterLayer speaker={seg.speaker} />
-          <CaptionLayer words={seg.words} />
+          <CharacterLayer
+            speaker={seg.speaker}
+            companyAssetFolder={companyAssetFolder}
+          />
+          <CaptionLayer groups={seg.captionGroups} />
         </Sequence>
       ))}
     </AbsoluteFill>

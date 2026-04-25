@@ -1,6 +1,7 @@
 // remotion/Root.tsx
 import { Composition } from "remotion";
 import { MainComposition } from "./MainComposition";
+import { COMPANY_CONFIGS, DEFAULT_COMPANY_ID } from "@/config/brand";
 import type { MainCompositionInputProps } from "@/lib/types";
 
 // Hardcoded fallback props so Remotion Studio can render something without
@@ -11,6 +12,8 @@ import type { MainCompositionInputProps } from "@/lib/types";
 // inside the Next.js app at localhost:3000, not Studio.
 const DEFAULT_PROPS: MainCompositionInputProps = {
   fps: 30,
+  companyId: DEFAULT_COMPANY_ID,
+  companyAssetFolder: COMPANY_CONFIGS[DEFAULT_COMPANY_ID].assetFolder,
   segments: [
     {
       id: "seg-000",
@@ -27,6 +30,27 @@ const DEFAULT_PROPS: MainCompositionInputProps = {
         { text: "this", startFrame: 60, endFrame: 75 },
         { text: "out", startFrame: 75, endFrame: 90 },
       ],
+      captionGroups: [
+        {
+          text: "Hey Stewie check",
+          startFrame: 0,
+          endFrame: 60,
+          words: [
+            { text: "Hey", startFrame: 0, endFrame: 15 },
+            { text: "Stewie", startFrame: 15, endFrame: 40 },
+            { text: "check", startFrame: 40, endFrame: 60 },
+          ],
+        },
+        {
+          text: "this out",
+          startFrame: 60,
+          endFrame: 90,
+          words: [
+            { text: "this", startFrame: 60, endFrame: 75 },
+            { text: "out", startFrame: 75, endFrame: 90 },
+          ],
+        },
+      ],
     },
     {
       id: "seg-001",
@@ -40,12 +64,31 @@ const DEFAULT_PROPS: MainCompositionInputProps = {
         startFrame: 18,
         endFrame: 62,
         source: "manual",
+        mediaType: "image",
       },
       words: [
         { text: "What", startFrame: 0, endFrame: 18 },
         { text: "is", startFrame: 18, endFrame: 30 },
         { text: "this", startFrame: 30, endFrame: 48 },
         { text: "madness", startFrame: 48, endFrame: 75 },
+      ],
+      captionGroups: [
+        {
+          text: "What is this",
+          startFrame: 0,
+          endFrame: 48,
+          words: [
+            { text: "What", startFrame: 0, endFrame: 18 },
+            { text: "is", startFrame: 18, endFrame: 30 },
+            { text: "this", startFrame: 30, endFrame: 48 },
+          ],
+        },
+        {
+          text: "madness",
+          startFrame: 48,
+          endFrame: 75,
+          words: [{ text: "madness", startFrame: 48, endFrame: 75 }],
+        },
       ],
     },
   ],
