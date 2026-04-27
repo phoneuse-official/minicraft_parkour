@@ -10,13 +10,17 @@ import { resolveSegmentDurationSec } from "@/lib/audioTiming";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import { planSegments } from "@/lib/planner";
 import { resolveBrollForSegment } from "@/lib/broll";
+import {
+  GENERATED_DIR,
+  generatedAssetUrl,
+  getGeneratedPropsPath,
+} from "@/lib/generatedPaths";
 import { updateHistorySelection } from "@/lib/history";
 import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
 import type { GenerateResponse, InputSegment, RenderedSegment } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-const GENERATED_DIR = path.join(process.cwd(), "public", "generated");
 const HIGHLIGHT_COLORS = ["#EF4444", "#22C55E", "#3B82F6", "#F59E0B", "#A855F7"];
 const GENERATE_CONCURRENCY = 3;
 
@@ -173,6 +177,7 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
+  const variantId = body.variantId;
 
   let parsed: InputSegment[];
   try {
@@ -198,7 +203,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const scopedVariantId = getCompanyScopedVariantId(company.id, body.variantId);
+  const scopedVariantId = getCompanyScopedVariantId(company.id, variantId);
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -210,7 +215,7 @@ export async function POST(req: Request) {
         await mkdir(GENERATED_DIR, { recursive: true });
         send("progress", { stage: "planning", progress: 0.05 });
 
-        const planned = await planSegments(parsed);
+        const planned = await planSegments(parsed, company);
         const rendered: Array<RenderedSegment | null> = new Array(planned.length).fill(null);
         const usedBrollUrls = new Set<string>();
 
@@ -240,7 +245,7 @@ export async function POST(req: Request) {
               const fileName = `seg-${scopedVariantId}-${String(index).padStart(3, "0")}.mp3`;
               const filePath = path.join(GENERATED_DIR, fileName);
               await writeFile(filePath, mp3);
-              const audioUrl = `/generated/${fileName}`;
+              const audioUrl = generatedAssetUrl(fileName);
 
               const rawWords = await transcribeWords(mp3);
               const alignedWords = alignScriptWords(spokenText, rawWords);
@@ -308,8 +313,7 @@ export async function POST(req: Request) {
         };
 
         const frameProps = toFrameSegments(response);
-        const variantFileName = `${scopedVariantId}.json`;
-        const variantPath = path.join(GENERATED_DIR, variantFileName);
+        const variantPath = getGeneratedPropsPath(company.id, variantId);
         await writeFile(variantPath, JSON.stringify(frameProps, null, 2));
         await updateHistorySelection({
           companyId: company.id,

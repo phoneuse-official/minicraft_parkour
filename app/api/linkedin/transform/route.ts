@@ -1,12 +1,22 @@
 import { NextResponse } from "next/server";
 
-import { getCompanyConfig } from "@/config/brand";
-import { appendHistoryEntry } from "@/lib/history";
-import { rewriteLinkedinPostToViralScripts } from "@/lib/viralRewrite";
+import {
+  isDiscoveryLockError,
+  transformSocialPost,
+  validateSocialTransformRequest,
+} from "@/lib/socialTransform";
 import type { ViralRewriteRequest } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+function statusForError(error: unknown): number {
+  if (isDiscoveryLockError(error)) {
+    return 409;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return message.startsWith("`") ? 400 : 500;
+}
 
 export async function POST(req: Request) {
   let body: ViralRewriteRequest;
@@ -26,25 +36,20 @@ export async function POST(req: Request) {
     );
   }
 
-  const company = getCompanyConfig(body.companyId);
-  if (!company) {
-    return NextResponse.json(
-      { error: "`companyId` must be one of: interviewcoder, cluely." },
-      { status: 400 },
-    );
-  }
-
   try {
-    const response = await rewriteLinkedinPostToViralScripts(
-      company,
-      body.post,
-      body.mode ?? "full",
-      body.intensity ?? "normal",
-    );
-    await appendHistoryEntry(body.post, response);
+    const request = validateSocialTransformRequest({
+      ...body,
+      source: "manual",
+    });
+    const response = await transformSocialPost(request, {
+      appendHistoryOnAccepted: true,
+    });
     return NextResponse.json(response);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json(
+      { error: message },
+      { status: statusForError(error) },
+    );
   }
 }

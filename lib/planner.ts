@@ -1,6 +1,7 @@
 import "server-only";
 
 import { CHARACTERS, listCharacterNames } from "@/config/characters";
+import type { CompanyConfig } from "@/config/brand";
 import { openaiStructuredOutput } from "./openai";
 import { normalizeForMatch } from "./parseScript";
 import type {
@@ -141,6 +142,7 @@ function clampConfidence(value: number): number {
 
 export async function planSegments(
   segments: InputSegment[],
+  company?: CompanyConfig,
 ): Promise<PlannedSegment[]> {
   if (segments.length === 0) {
     return [];
@@ -159,16 +161,27 @@ export async function planSegments(
     "- If manualSpeaker is present, keep that speaker exactly.",
     "- If manualHighlightPhrases is non-empty, keep only those exact phrases and do not invent new ones.",
     "- If manualBroll is present, treat B-roll as enabled and focus on the best anchor phrase for timing.",
-    "- Only enable B-roll when the line has a concrete visual concept worth flashing on screen.",
+    "- Be aggressive with B-roll. The analyzed @interviewpeter reels use B-roll on more than half of sampled frames.",
+    "- Enable B-roll for named tools, websites, GitHub repos, resources, stats, lists, job titles, interview panic, strong reactions, and punchlines.",
+    "- Only skip B-roll for pure filler lines with no concrete visual or emotional reaction.",
     "- highlightPhrases must be short phrases copied from the line text, not summaries.",
     "- brollAnchorPhrase must be a short phrase from the line text. Use an empty string if no specific anchor is appropriate.",
     "- brollSearchQuery should be concise and visual, suitable for an image search engine.",
+    "- Prefer screenshot_app or screenshot_text style search queries for concrete sites, repos, roadmaps, certifications, tool lists, and proof.",
+    "- Prefer chart/data queries for growth, rankings, salary, market size, or percentages.",
+    "- Prefer meme/reaction queries for panic, confusion, rejection, disbelief, unemployment, or punchlines.",
     "- brollReactionQuery should find a reaction GIF or short meme clip matching the emotional tone of the line, not the literal content.",
     "- Good brollReactionQuery examples: 'mind blown reaction', 'counting money celebration', 'shocked face meme', 'confused math lady', 'mic drop'.",
     "- Bad brollReactionQuery examples: 'salary comparison chart', 'enterprise SaaS office', 'pay cut concept'.",
     "- brollReactionQuery should be 2-4 words maximum, focused on reaction, emotion, or meme language.",
     "- brollGenerationPrompt should describe a clean still image with no text overlay, no watermark, and a simple readable subject.",
     "- Prefer alternating speakers across loose dialogue when it feels natural.",
+    company
+      ? `Active company: ${company.name}. Engagement strategy: ${company.engagementStrategy.join(" ")}`
+      : "",
+    company
+      ? `Company B-roll strategy: ${company.brollStrategy.join(" ")}`
+      : "",
     "",
     "Characters:",
     JSON.stringify(

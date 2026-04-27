@@ -4,11 +4,14 @@ import { cp, mkdir, readFile, stat } from "node:fs/promises";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
 import { getCompanyConfig } from "@/config/brand";
-import type { MainCompositionInputProps } from "@/lib/types";
 import {
-  getCompanyScopedVariantId,
-  isSafeVariantId,
-} from "@/lib/variant";
+  GENERATED_DIR,
+  GENERATED_RENDERS_DIR,
+  getGeneratedPropsPath,
+  getGeneratedRenderPath,
+} from "@/lib/generatedPaths";
+import type { MainCompositionInputProps } from "@/lib/types";
+import { isSafeVariantId } from "@/lib/variant";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -62,20 +65,8 @@ export async function POST(req: Request) {
   }
 
   const quality = body.quality === "draft" ? "draft" : "final";
-  const scopedVariantId = getCompanyScopedVariantId(company.id, body.variantId);
-  const inputPropsPath = path.join(
-    process.cwd(),
-    "public",
-    "generated",
-    `${scopedVariantId}.json`,
-  );
-  const outputPath = path.join(
-    process.cwd(),
-    "public",
-    "generated",
-    "renders",
-    `${scopedVariantId}.mp4`,
-  );
+  const inputPropsPath = getGeneratedPropsPath(company.id, body.variantId);
+  const outputPath = getGeneratedRenderPath(company.id, body.variantId);
 
   try {
     await stat(inputPropsPath);
@@ -129,9 +120,15 @@ export async function POST(req: Request) {
         // Sync dynamically generated assets into the cached bundle so the
         // Remotion serve-handler can find b-roll, audio, and props at render time.
         send("progress", { progress: 0.01, stage: "syncing assets" });
-        const srcGenDir = path.join(process.cwd(), "public", "generated");
         const dstGenDir = path.join(g.__remotionBundleUrl!, "public", "generated");
-        await cp(srcGenDir, dstGenDir, { recursive: true, force: true });
+        await mkdir(GENERATED_DIR, { recursive: true });
+        await cp(GENERATED_DIR, dstGenDir, {
+          recursive: true,
+          force: true,
+          filter: (source) =>
+            source !== GENERATED_RENDERS_DIR &&
+            !source.startsWith(`${GENERATED_RENDERS_DIR}${path.sep}`),
+        });
 
         send("progress", { progress: 0.02, stage: "selecting" });
         const composition = await selectComposition({

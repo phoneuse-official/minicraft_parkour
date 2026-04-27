@@ -1,6 +1,7 @@
 // Shared types used by the API route, libraries, and Remotion components.
 
 import type { CompanyId } from "@/config/brand";
+import type { BridgePlan } from "@/lib/discovery/types";
 
 export type SpeakerSource = "manual" | "inferred";
 export type HighlightSource = "manual" | "inferred" | "none";
@@ -142,6 +143,8 @@ export type LinkedinExtractRequest = {
   url: string;
 };
 
+export type SocialSourcePlatform = "linkedin" | "x" | "reddit" | "github";
+
 export type LinkedinMediaItem = {
   type: string;
   url: string | null;
@@ -149,6 +152,7 @@ export type LinkedinMediaItem = {
 };
 
 export type LinkedinPost = {
+  sourcePlatform?: SocialSourcePlatform;
   sourceUrl: string;
   canonicalUrl: string | null;
   authorName: string | null;
@@ -162,6 +166,8 @@ export type LinkedinPost = {
   media: LinkedinMediaItem[];
   raw: unknown;
 };
+
+export type SocialSourcePost = LinkedinPost;
 
 export type LinkedinExtractResponse = {
   post: LinkedinPost;
@@ -177,11 +183,13 @@ export type ViralScriptVariant = {
   cta: string;
   visualBeats: string[];
   score: number;
+  naturalnessScore?: number;
+  naturalnessReason?: string;
 };
 
 export type ViralRewriteRequest = {
   companyId: CompanyId;
-  post: LinkedinPost;
+  post: SocialSourcePost;
   mode?: "full" | "hooks-only";
   intensity?: "normal" | "aggressive";
 };
@@ -195,12 +203,27 @@ export type ManualLinkedinPostInput = {
   postText: string;
 };
 
-export type ViralRewriteResponse = {
+export type ViralRewriteAcceptedResponse = {
+  kind: "accepted";
   companyId: CompanyId;
-  originalPost: LinkedinPost;
+  originalPost: SocialSourcePost;
   recommendedVariantId: string;
   variants: ViralScriptVariant[];
+  bridgePlan?: BridgePlan;
+  bridgeWarning?: string;
 };
+
+export type ViralRewriteRejectedResponse = {
+  kind: "rejected";
+  companyId: CompanyId;
+  originalPost: SocialSourcePost;
+  reason: "forced-bridge";
+  bridgePlan: BridgePlan;
+};
+
+export type ViralRewriteResponse =
+  | ViralRewriteAcceptedResponse
+  | ViralRewriteRejectedResponse;
 
 export type HistoryEntry = {
   id: string;

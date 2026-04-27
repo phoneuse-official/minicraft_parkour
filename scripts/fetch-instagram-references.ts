@@ -1,7 +1,10 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
-const APIFY_BASE_URL = "https://api.apify.com/v2";
+import { runApifyActor } from "../lib/_node/apifyRunner";
+import { asNumber, asString } from "../lib/_node/coerce";
+
 const ACTOR_ID = "3C7L8IMQOkq3isV2Y";
 const WAIT_FOR_FINISH_SEC = 180;
 
@@ -16,15 +19,6 @@ type InputItem = {
 
 type InputPayload = {
   items: InputItem[];
-};
-
-type ActorRunResponse = {
-  data?: {
-    id?: string;
-    defaultDatasetId?: string;
-    status?: string;
-    statusMessage?: string;
-  };
 };
 
 type ExtractedReference = {
@@ -57,37 +51,6 @@ const DEFAULT_OUTPUT = path.join(
   "references",
   "instagram-viral-video-references.json",
 );
-
-function getToken(): string {
-  const token = process.env.APIFY_API_TOKEN;
-  if (!token) {
-    throw new Error("Missing APIFY_API_TOKEN in environment.");
-  }
-  return token;
-}
-
-function asString(value: unknown): string | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed === "" ? null : trimmed;
-}
-
-function asNumber(value: unknown): number | null {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === "string") {
-    const cleaned = value.replace(/[^0-9.-]+/g, "");
-    if (!cleaned) {
-      return null;
-    }
-    const parsed = Number(cleaned);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  return null;
-}
 
 function makeId(index: number): string {
   return `ig-ref-${String(index + 1).padStart(3, "0")}`;
@@ -140,58 +103,6 @@ function normalizeItem(item: Record<string, unknown>, index: number, url: string
   };
 }
 
-async function runActor(item: InputItem): Promise<string> {
-  const token = getToken();
-  const response = await fetch(
-    `${APIFY_BASE_URL}/acts/${ACTOR_ID}/runs?token=${token}&waitForFinish=${WAIT_FOR_FINISH_SEC}`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(item),
-    },
-  );
-
-  if (!response.ok) {
-    const body = await response.text();
-    throw new Error(`Apify actor run failed (${response.status}): ${body}`);
-  }
-
-  const payload = (await response.json()) as ActorRunResponse;
-  const datasetId = payload.data?.defaultDatasetId;
-  const status = payload.data?.status;
-
-  if (!datasetId) {
-    throw new Error("Apify actor run returned no dataset id.");
-  }
-
-  if (status && ["FAILED", "ABORTED", "TIMED-OUT"].includes(status)) {
-    throw new Error(payload.data?.statusMessage || `Actor failed with status ${status}`);
-  }
-
-  return datasetId;
-}
-
-async function fetchDatasetItems(datasetId: string): Promise<Record<string, unknown>[]> {
-  const token = getToken();
-  const response = await fetch(
-    `${APIFY_BASE_URL}/datasets/${datasetId}/items?token=${token}`,
-  );
-
-  if (!response.ok) {
-    const body = await response.text();
-    throw new Error(`Apify dataset fetch failed (${response.status}): ${body}`);
-  }
-
-  const payload = (await response.json()) as unknown;
-  if (!Array.isArray(payload)) {
-    throw new Error("Dataset response was not an array.");
-  }
-
-  return payload as Record<string, unknown>[];
-}
-
 async function main() {
   const [inputArg, outputArg] = process.argv.slice(2);
   const inputPath = inputArg ? path.resolve(inputArg) : DEFAULT_INPUT;
@@ -208,8 +119,11 @@ async function main() {
     console.log(`Processing ${index + 1}/${items.length}: ${item.instagramUrl}`);
 
     try {
-      const datasetId = await runActor(item);
-      const datasetItems = await fetchDatasetItems(datasetId);
+      const { items: datasetItems } = await runApifyActor({
+        actorId: ACTOR_ID,
+        input: item,
+        timeoutSec: WAIT_FOR_FINISH_SEC,
+      });
       const first = datasetItems[0] ?? {};
       references.push(normalizeItem(first, index, item.instagramUrl));
     } catch (error) {
@@ -237,7 +151,9 @@ async function main() {
   console.log(`Saved ${references.length} references to ${path.relative(process.cwd(), outputPath)}`);
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  });
+}

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { extractLinkedinPost } from "@/lib/apify";
+import { extractSocialPost } from "@/lib/socialExtract";
 import type { LinkedinExtractRequest, LinkedinExtractResponse } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -25,21 +25,29 @@ export async function POST(req: Request) {
   }
 
   try {
-    const post = await extractLinkedinPost(body.url.trim());
+    const post = await extractSocialPost(body.url.trim());
     const response: LinkedinExtractResponse = { post };
     return NextResponse.json(response);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    const lowerMessage = message.toLowerCase();
     const isUserInputIssue =
-      message.includes("valid LinkedIn URL") ||
-      message.includes("LinkedIn post URL") ||
-      message.includes("paste the post text manually");
+      lowerMessage.includes("unsupported url") ||
+      lowerMessage.includes("valid url") ||
+      lowerMessage.includes("valid linkedin url") ||
+      lowerMessage.includes("linkedin post url") ||
+      lowerMessage.includes("x/twitter post url") ||
+      lowerMessage.includes("reddit post url") ||
+      lowerMessage.includes("github repo") ||
+      lowerMessage.includes("github extraction supports") ||
+      lowerMessage.includes("paste the post manually") ||
+      lowerMessage.includes("paste the post text manually");
 
     return NextResponse.json(
       {
         error: message,
         fallback:
-          "If extraction keeps failing, use the manual fallback box and paste the original LinkedIn post text.",
+          "If extraction keeps failing, use the manual fallback box and paste the original post text.",
       },
       { status: isUserInputIssue ? 400 : 500 },
     );

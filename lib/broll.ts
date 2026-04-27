@@ -1,12 +1,18 @@
 import "server-only";
 
-import { access, mkdir, readdir, writeFile } from "node:fs/promises";
+import { access, readdir } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { CHARACTERS } from "@/config/characters";
 import type { CompanyConfig } from "@/config/brand";
+import {
+  cacheToDisk,
+  fetchMedia as fetchNodeMedia,
+  mimeTypeToExtension,
+} from "./_node/mediaDownload";
 import { searchBraveImages } from "./brave";
 import { searchGiphyGifs } from "./giphy";
+import { GENERATED_BROLL_DIR, generatedAssetUrl } from "./generatedPaths";
 import { searchKlipyGifs } from "./klipy";
 import { generateImageWithOpenAI, openaiStructuredOutput } from "./openai";
 import { normalizeForMatch } from "./parseScript";
@@ -14,15 +20,6 @@ import { searchSerpApiImages } from "./serpapi";
 import type { PlannedSegment, RenderedBroll, Word } from "./types";
 
 const ASSETS_DIR = path.join(process.cwd(), "public", "assets");
-const GENERATED_BROLL_DIR = path.join(
-  process.cwd(),
-  "public",
-  "generated",
-  "broll",
-);
-const DEFAULT_USER_AGENT =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-  "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
 const MAX_MEDIA_BYTES = 8_000_000;
 
 type DownloadedImage = {
@@ -60,70 +57,6 @@ type VisionResult = {
 
 function hashValue(input: string): string {
   return createHash("sha1").update(input).digest("hex");
-}
-
-function mimeTypeToExtension(mimeType: string): string | null {
-  switch (mimeType) {
-    case "image/jpeg":
-      return ".jpg";
-    case "image/png":
-      return ".png";
-    case "image/webp":
-      return ".webp";
-    case "image/gif":
-      return ".gif";
-    case "video/mp4":
-      return ".mp4";
-    default:
-      return null;
-  }
-}
-
-function inferMimeType(url: string, contentType: string | null): string | null {
-  const normalized = (contentType ?? "").split(";")[0].trim().toLowerCase();
-  if (normalized === "image/jpeg" || normalized === "image/jpg") {
-    return "image/jpeg";
-  }
-  if (normalized === "image/png") {
-    return "image/png";
-  }
-  if (normalized === "image/webp") {
-    return "image/webp";
-  }
-  if (normalized === "image/gif") {
-    return "image/gif";
-  }
-  if (normalized === "video/mp4") {
-    return "video/mp4";
-  }
-
-  const lowerUrl = url.toLowerCase();
-  if (lowerUrl.endsWith(".jpg") || lowerUrl.endsWith(".jpeg")) {
-    return "image/jpeg";
-  }
-  if (lowerUrl.endsWith(".png")) {
-    return "image/png";
-  }
-  if (lowerUrl.endsWith(".webp")) {
-    return "image/webp";
-  }
-  if (lowerUrl.endsWith(".gif")) {
-    return "image/gif";
-  }
-  if (lowerUrl.endsWith(".mp4")) {
-    return "video/mp4";
-  }
-
-  return null;
-}
-
-async function fileExists(filePath: string): Promise<boolean> {
-  try {
-    await access(filePath);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 async function listBrandAssets(company: CompanyConfig): Promise<string[]> {
@@ -184,71 +117,15 @@ async function resolveBrandBroll(
 }
 
 async function fetchImage(url: string): Promise<DownloadedImage | null> {
-  try {
-    const response = await fetch(url, {
-      headers: {
-        Accept: "image/*,*/*;q=0.8",
-        "User-Agent": DEFAULT_USER_AGENT,
-      },
-      redirect: "follow",
-    });
-
-    if (!response.ok) {
-      return null;
-    }
-
-    const mimeType = inferMimeType(url, response.headers.get("content-type"));
-    if (!mimeType) {
-      return null;
-    }
-
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length === 0 || bytes.length > MAX_MEDIA_BYTES) {
-      return null;
-    }
-
-    return {
-      bytes,
-      mimeType,
-      dataUrl: `data:${mimeType};base64,${bytes.toString("base64")}`,
-    };
-  } catch {
-    return null;
-  }
+  return fetchNodeMedia(url, {
+    accept: "image/*,*/*;q=0.8",
+    includeDataUrl: true,
+    maxBytes: MAX_MEDIA_BYTES,
+  });
 }
 
 async function fetchMedia(url: string): Promise<DownloadedImage | null> {
-  try {
-    const response = await fetch(url, {
-      headers: {
-        Accept: "video/mp4,image/gif,image/*,*/*;q=0.8",
-        "User-Agent": DEFAULT_USER_AGENT,
-      },
-      redirect: "follow",
-    });
-
-    if (!response.ok) {
-      return null;
-    }
-
-    const mimeType = inferMimeType(url, response.headers.get("content-type"));
-    if (!mimeType) {
-      return null;
-    }
-
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length === 0 || bytes.length > MAX_MEDIA_BYTES) {
-      return null;
-    }
-
-    return {
-      bytes,
-      mimeType,
-      dataUrl: "",
-    };
-  } catch {
-    return null;
-  }
+  return fetchNodeMedia(url, { maxBytes: MAX_MEDIA_BYTES });
 }
 
 async function cacheImageBytes(
@@ -256,16 +133,11 @@ async function cacheImageBytes(
   bytes: Buffer,
   mimeType: string,
 ): Promise<string> {
-  await mkdir(GENERATED_BROLL_DIR, { recursive: true });
   const extension = mimeTypeToExtension(mimeType) ?? ".png";
   const fileName = `${hashValue(key)}${extension}`;
-  const filePath = path.join(GENERATED_BROLL_DIR, fileName);
+  await cacheToDisk({ bytes, dir: GENERATED_BROLL_DIR, filename: fileName });
 
-  if (!(await fileExists(filePath))) {
-    await writeFile(filePath, bytes);
-  }
-
-  return `/generated/broll/${fileName}`;
+  return generatedAssetUrl("broll", fileName);
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -554,9 +426,13 @@ async function resolveAutoBroll(
     return null;
   }
 
-  const reactionClip = await resolveReactionClipBroll(segment, usedBrollUrls);
-  if (reactionClip) {
-    return reactionClip;
+  const preferSearchFirst = shouldPreferSearchBroll(segment);
+
+  if (!preferSearchFirst) {
+    const reactionClip = await resolveReactionClipBroll(segment, usedBrollUrls);
+    if (reactionClip) {
+      return reactionClip;
+    }
   }
 
   if (plan.searchQuery.trim() !== "") {
@@ -595,6 +471,13 @@ async function resolveAutoBroll(
   }
   }
 
+  if (preferSearchFirst) {
+    const reactionClip = await resolveReactionClipBroll(segment, usedBrollUrls);
+    if (reactionClip) {
+      return reactionClip;
+    }
+  }
+
   if (plan.generationPrompt.trim() === "") {
     return null;
   }
@@ -616,6 +499,12 @@ async function resolveAutoBroll(
     );
     return null;
   }
+}
+
+function shouldPreferSearchBroll(segment: PlannedSegment): boolean {
+  const text = `${segment.text} ${segment.brollPlan?.searchQuery ?? ""}`.toLowerCase();
+  return /\b(github|repo|roadmap|certification|certificate|resume|site|website|platform|tool|app|dashboard|leetcode|system design|algorithm|code|terminal|salary|ranking|market|growth|percent|job board|linkedin|google|openai|anthropic|claude|gemini|startup|crunchbase|angel list)\b/.test(text) ||
+    /\b\d+(\.\d+)?\s*(x|%|percent|million|billion|k)\b/.test(text);
 }
 
 export async function resolveBrollForSegment(params: {

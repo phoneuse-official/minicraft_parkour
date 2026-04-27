@@ -7,6 +7,11 @@ import { getCharacter } from "@/config/characters";
 import { resolveSegmentDurationSec } from "@/lib/audioTiming";
 import { resolveBrollForSegment } from "@/lib/broll";
 import { synthesizeSpeech } from "@/lib/elevenlabs";
+import {
+  GENERATED_DIR,
+  generatedAssetUrl,
+  getGeneratedPropsPath,
+} from "@/lib/generatedPaths";
 import { updateHistorySelection } from "@/lib/history";
 import { planSegments } from "@/lib/planner";
 import { normalizeForMatch, parseScript, ScriptParseError } from "@/lib/parseScript";
@@ -17,7 +22,6 @@ import { transcribeWords } from "@/lib/whisper";
 
 export const dynamic = "force-dynamic";
 
-const GENERATED_DIR = path.join(process.cwd(), "public", "generated");
 const HIGHLIGHT_COLORS = ["#EF4444", "#22C55E", "#3B82F6", "#F59E0B", "#A855F7"];
 
 function stripJunkTokens(text: string): string {
@@ -130,8 +134,9 @@ export async function PATCH(req: Request) {
       { status: 400 },
     );
   }
+  const variantId = body.variantId;
 
-  const scopedVariantId = getCompanyScopedVariantId(company.id, body.variantId);
+  const scopedVariantId = getCompanyScopedVariantId(company.id, variantId);
 
   const lines = body.script.split(/\r?\n/);
   if (body.lineNumber < 1 || body.lineNumber > lines.length) {
@@ -152,7 +157,7 @@ export async function PATCH(req: Request) {
   }
 
   await mkdir(GENERATED_DIR, { recursive: true });
-  const planned = await planSegments(parsed);
+  const planned = await planSegments(parsed, company);
   const rendered: RenderedSegment[] = [];
   const usedBrollUrls = new Set<string>();
 
@@ -167,7 +172,7 @@ export async function PATCH(req: Request) {
     const mp3 = await synthesizeSpeech({ text: spokenText, voice: character.voice });
     const fileName = `seg-${scopedVariantId}-${String(index).padStart(3, "0")}.mp3`;
     await writeFile(path.join(GENERATED_DIR, fileName), mp3);
-    const audioUrl = `/generated/${fileName}`;
+    const audioUrl = generatedAssetUrl(fileName);
 
     const rawWords = await transcribeWords(mp3);
     const alignedWords = alignScriptWords(spokenText, rawWords);
@@ -212,7 +217,7 @@ export async function PATCH(req: Request) {
     segments: rendered,
   };
   await writeFile(
-    path.join(GENERATED_DIR, `${scopedVariantId}.json`),
+    getGeneratedPropsPath(company.id, variantId),
     JSON.stringify(toFrameSegments(response), null, 2),
   );
   await updateHistorySelection({

@@ -5,8 +5,13 @@ import path from "node:path";
 
 import { textMentionsCompany } from "@/config/brand";
 import type { CompanyConfig } from "@/config/brand";
+import type { BridgePlan } from "@/lib/discovery/types";
 import { openaiStructuredOutput } from "./openai";
-import type { LinkedinPost, ViralRewriteResponse, ViralScriptVariant } from "./types";
+import type {
+  LinkedinPost,
+  ViralRewriteAcceptedResponse,
+  ViralScriptVariant,
+} from "./types";
 
 type RewriteVariant = {
   id: string;
@@ -39,6 +44,14 @@ type VariantQualityReport = {
   ok: boolean;
   score: number;
   issues: string[];
+};
+
+type NaturalnessEvaluation = {
+  evaluations: Array<{
+    id: string;
+    naturalnessScore: number;
+    reason: string;
+  }>;
 };
 
 function splitScriptLines(script: string): string[] {
@@ -86,6 +99,11 @@ const MIN_DIALOGUE_LINES = 6;
 const MAX_DIALOGUE_LINES = 12;
 const MAX_WORDS_PER_LINE = 14;
 const BRAINROT_HOOK_PATTERNS = [
+  "Nobody will tell you this, but a hidden tool, platform, or shift just changed the game.",
+  "Being unemployed or underprepared in 2026 is framed as avoidable because of a specific resource.",
+  "This free GitHub repo, certification, roadmap, or cheat sheet feels like something viewers must save.",
+  "Stop doing the obvious thing; reveal a better site, workflow, or tool list immediately.",
+  "Use a comparison ladder: this one is bad, this one is good, this one is great.",
   "Peter says something wildly confident and slightly wrong; Stewie instantly calls it out.",
   "Open with disbelief, shock, or a contrarian claim in the first line.",
   "Make the first two lines feel like the viewer walked into an argument halfway through.",
@@ -338,6 +356,7 @@ function enforceBrandNarrative(
   post: LinkedinPost,
   variant: ViralScriptVariant,
   company: CompanyConfig,
+  bridgePlan?: BridgePlan,
 ): ViralScriptVariant {
   const lines = splitScriptLines(variant.script);
   if (lines.length === 0) {
@@ -345,9 +364,24 @@ function enforceBrandNarrative(
   }
 
   const nextLines = stripTrailingActionCtaLines(lines, company);
+  const finalCta = company.discountCtaText;
+
+  if (bridgePlan) {
+    const lowerScript = nextLines.join("\n").toLowerCase();
+    const rebuiltLines = [...nextLines];
+    if (!lowerScript.includes(bridgePlan.payoffLine.toLowerCase())) {
+      rebuiltLines.push(formatDialogueLine(rebuiltLines.length, bridgePlan.payoffLine));
+    }
+    rebuiltLines.push(formatDialogueLine(rebuiltLines.length, finalCta));
+    return {
+      ...variant,
+      script: rebuiltLines.join("\n"),
+      cta: finalCta,
+    };
+  }
+
   const bridgeQuestion = selectCompanyLine(company.bridgeLines, post, variant);
   const bridgeAnswer = selectCompanyLine(company.productSolutionLines, post, variant);
-  const finalCta = company.discountCtaText;
   const tailLineCount = 3;
   const maxBaseLines = MAX_DIALOGUE_LINES - tailLineCount;
   const trimmedBaseLines =
@@ -419,9 +453,15 @@ function validateVariant(variant: ViralScriptVariant): VariantQualityReport {
   const hookSignals = [
     "nobody will tell you this",
     "nobody'll tell you this",
+    "being unemployed",
     "breaking news",
     "what if i tell you",
     "for research",
+    "this github repo",
+    "free",
+    "stop paying",
+    "stop watching",
+    "underrated",
     "stop",
     "peter",
     "wait",
@@ -455,6 +495,10 @@ function validateVariant(variant: ViralScriptVariant): VariantQualityReport {
     "there are several reasons",
     "one of the key takeaways",
     "on linkedin",
+    "on x",
+    "on twitter",
+    "on reddit",
+    "on github",
     "this is about",
     "we should discuss",
   ];
@@ -648,13 +692,14 @@ function buildValidationReport(
 function buildPrompt(
   post: LinkedinPost,
   company: CompanyConfig,
+  bridgePlan?: BridgePlan,
   extraGuidance?: string,
 ): string {
   return [
-    "You are turning a LinkedIn post into a short-form viral video script for a Minecraft parkour style video.",
-    "This must feel like brainrot content for TikTok and Instagram Reels, but still grounded in the original post.",
+    "You are turning a social post or technical source link into a short-form viral video script for a Minecraft parkour style video.",
+    "This must feel like brainrot content for TikTok and Instagram Reels, but still grounded in the original source.",
     "The goal is to stop the scroll in the first 2 seconds.",
-    "The script must stay relevant to the original LinkedIn post.",
+    "The script must stay relevant to the original source.",
     "Do not drift into generic career advice if the source post is specific.",
     "Preserve the original topic, main claim, and most important takeaway.",
     "If the post contains a concrete insight, mistake, opinion, or lesson, make that the center of the script.",
@@ -695,6 +740,22 @@ function buildPrompt(
     ...BRAINROT_HOOK_PATTERNS,
     `Strong ${company.name} content angles to choose from:`,
     ...company.contentAngles,
+    `Engagement strategy learned from @interviewpeter ${company.name} reels:`,
+    ...company.engagementStrategy,
+    `B-roll strategy learned from @interviewpeter ${company.name} reels:`,
+    ...company.brollStrategy,
+    bridgePlan
+      ? [
+          "Approved bridge plan for this source:",
+          `Required source pain: ${bridgePlan.sourcePain}`,
+          `Required product connection: ${bridgePlan.productConnection}`,
+          `Required opening direction: ${bridgePlan.recommendedHook}`,
+          `Required payoff line before CTA: ${bridgePlan.payoffLine}`,
+          "Do not use any generic company bridge line unless it matches this approved plan.",
+        ].join("\n")
+      : "",
+    "Write lines that create obvious B-roll anchors: named tools, websites, repos, stats, lists, screenshots, panic reactions, or visual metaphors.",
+    "The highest-engagement pattern is not calm product explanation. It is useful internet-native bait first, then product payoff.",
     "Example of smart brand integration:",
     ...company.integrationExample,
     "Return exactly 3 variants:",
@@ -705,6 +766,7 @@ function buildPrompt(
     "Original post metadata:",
     JSON.stringify(
       {
+        sourcePlatform: post.sourcePlatform ?? "manual",
         authorName: post.authorName,
         authorHeadline: post.authorHeadline,
         companyName: post.companyName,
@@ -812,6 +874,78 @@ async function evaluateHooks(
   }
 }
 
+async function evaluateNaturalness(params: {
+  post: LinkedinPost;
+  company: CompanyConfig;
+  bridgePlan?: BridgePlan;
+  variants: ViralScriptVariant[];
+}): Promise<Map<string, { score: number; reason: string }>> {
+  const schema = {
+    type: "object",
+    additionalProperties: false,
+    required: ["evaluations"],
+    properties: {
+      evaluations: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id", "naturalnessScore", "reason"],
+          properties: {
+            id: { type: "string" },
+            naturalnessScore: { type: "number" },
+            reason: { type: "string" },
+          },
+        },
+      },
+    },
+  } satisfies Record<string, unknown>;
+
+  try {
+    const result = await openaiStructuredOutput<NaturalnessEvaluation>({
+      prompt: [
+        "Score whether the product mention feels like the natural payoff to the source post.",
+        "Score each variant from 1-5. 5 means the product is the obvious answer to the source pain. 1 means the product feels bolted on.",
+        `Company: ${params.company.name}`,
+        `Product: ${params.company.productDescription}`,
+        params.bridgePlan
+          ? `Approved bridge plan: ${JSON.stringify(params.bridgePlan, null, 2)}`
+          : "",
+        "Source post:",
+        params.post.postText,
+        "Variants:",
+        JSON.stringify(
+          params.variants.map((variant) => ({
+            id: variant.id,
+            script: variant.script,
+          })),
+          null,
+          2,
+        ),
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      schemaName: "naturalness_evaluation",
+      schema,
+      model: "gpt-4.1-mini",
+      maxOutputTokens: 1200,
+      temperature: 0.2,
+    });
+
+    return new Map(
+      result.evaluations.map((item) => [
+        item.id,
+        {
+          score: Math.max(1, Math.min(5, item.naturalnessScore)),
+          reason: item.reason,
+        },
+      ]),
+    );
+  } catch {
+    return new Map();
+  }
+}
+
 function selectRelevantHookTemplates(
   post: LinkedinPost,
   templates: HookTemplate[],
@@ -844,7 +978,8 @@ export async function rewriteLinkedinPostToViralScripts(
   post: LinkedinPost,
   mode: "full" | "hooks-only" = "full",
   intensity: "normal" | "aggressive" = "normal",
-): Promise<ViralRewriteResponse> {
+  bridgePlan?: BridgePlan,
+): Promise<ViralRewriteAcceptedResponse> {
   let retryGuidance = "";
   let sanitizedVariants: ViralScriptVariant[] = [];
   let recommendedVariantId = "";
@@ -873,7 +1008,7 @@ export async function rewriteLinkedinPostToViralScripts(
   const hookTemplateGuidance =
     selectedHookTemplates.length > 0
       ? [
-          "Use these reference hook patterns as structure inspiration only. Keep the content specific to the LinkedIn post.",
+          "Use these reference hook patterns as structure inspiration only. Keep the content specific to the source.",
           ...selectedHookTemplates.map(
             (template) =>
               `${template.id} (${template.pattern}): ${template.template.join(" | ")}`,
@@ -892,11 +1027,12 @@ export async function rewriteLinkedinPostToViralScripts(
         ].join("\n")
       : "";
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     const result = await openaiStructuredOutput<RewriteModelResponse>({
       prompt: buildPrompt(
         post,
         company,
+        bridgePlan,
         [
           hookTemplateGuidance,
           dialogueTemplateGuidance,
@@ -907,7 +1043,7 @@ export async function rewriteLinkedinPostToViralScripts(
           .filter(Boolean)
           .join("\n\n"),
       ),
-      schemaName: "viral_linkedin_rewrite",
+      schemaName: "viral_social_rewrite",
       schema: rewriteSchema,
       model: "gpt-4.1",
       maxOutputTokens: 2200,
@@ -916,7 +1052,7 @@ export async function rewriteLinkedinPostToViralScripts(
 
     sanitizedVariants = result.variants
       .map(sanitizeVariant)
-      .map((variant) => enforceBrandNarrative(post, variant, company))
+      .map((variant) => enforceBrandNarrative(post, variant, company, bridgePlan))
       .map((variant) => {
         const structural = validateVariant(variant);
         const contextIssues = [
@@ -929,13 +1065,32 @@ export async function rewriteLinkedinPostToViralScripts(
         };
       });
     recommendedVariantId = result.recommendedVariantId;
+    const naturalness = await evaluateNaturalness({
+      post,
+      company,
+      bridgePlan,
+      variants: sanitizedVariants,
+    });
+    sanitizedVariants = sanitizedVariants.map((variant) => {
+      const evaluation = naturalness.get(variant.id);
+      return evaluation
+        ? {
+            ...variant,
+            naturalnessScore: evaluation.score,
+            naturalnessReason: evaluation.reason,
+          }
+        : variant;
+    });
 
     const reports = sanitizedVariants.map((variant) => ({
       variant,
       report: buildValidationReport(post, variant, company),
     }));
 
-    if (reports.every(({ report }) => report.ok)) {
+    const naturalEnough = sanitizedVariants.some(
+      (variant) => (variant.naturalnessScore ?? 5) >= 4,
+    );
+    if (reports.every(({ report }) => report.ok) && naturalEnough) {
       break;
     }
 
@@ -943,12 +1098,17 @@ export async function rewriteLinkedinPostToViralScripts(
       "Your previous output was not strong enough.",
       ...reports.map(
         ({ variant, report }) =>
-          `Variant ${variant.id} issues: ${report.issues.join(", ") || "none"}.`,
+          `Variant ${variant.id} issues: ${report.issues.join(", ") || "none"}. Naturalness: ${variant.naturalnessScore ?? "unknown"} (${variant.naturalnessReason ?? "not scored"}).`,
       ),
       "Rewrite all variants with a much stronger hook, sharper Peter/Stewie contrast, and tighter dialogue.",
+      bridgePlan
+        ? `The product must appear only as the answer to this source pain: ${bridgePlan.sourcePain}. Avoid a forced bridge.`
+        : "",
       "Make the opening feel more surprising, more aggressive, more emotionally charged, and more scroll-stopping.",
       "It should feel like brainrot social content, not polished corporate copy.",
-    ].join("\n");
+    ]
+      .filter(Boolean)
+      .join("\n");
   }
 
   const hookScores = await evaluateHooks(sanitizedVariants);
@@ -962,9 +1122,11 @@ export async function rewriteLinkedinPostToViralScripts(
     rankedVariants.find((variant) => variant.id === recommendedVariantId) ?? rankedVariants[0];
 
   return {
+    kind: "accepted",
     companyId: company.id,
     originalPost: post,
     recommendedVariantId: bestVariant?.id ?? recommendedVariantId,
     variants: rescoredVariants,
+    bridgePlan,
   };
 }

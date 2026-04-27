@@ -10,8 +10,8 @@ export const AudioLayer: React.FC<{
   audioUrl: string;
   durationInFrames: number;
 }> = ({ audioUrl, durationInFrames }) => {
-  // audioUrl starts with "/generated/..." — staticFile expects the path
-  // relative to `public/`, so strip the leading slash.
+  // audioUrl starts with "/generated/..." and Remotion staticFile expects
+  // a root-relative asset path, so strip the leading slash.
   const frame = useCurrentFrame();
   const src = audioUrl.startsWith("/") ? audioUrl.slice(1) : audioUrl;
   const fadeIn = interpolate(frame, [0, AUDIO_FADE_FRAMES], [0, 1], {

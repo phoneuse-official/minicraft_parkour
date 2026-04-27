@@ -1,0 +1,40 @@
+import { NextResponse } from "next/server";
+
+import { runDiscoveryScan } from "@/lib/discovery/scan";
+import type { DiscoveryPlatform } from "@/lib/discovery/types";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 300;
+
+function parseProviders(value: unknown): DiscoveryPlatform[] | undefined {
+  if (typeof value !== "string" || value.trim() === "") {
+    return undefined;
+  }
+  const providers = value
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item): item is DiscoveryPlatform =>
+      item === "reddit" || item === "x" || item === "linkedin",
+    );
+  return providers.length > 0 ? providers : undefined;
+}
+
+export async function POST(req: Request) {
+  let body: { providers?: unknown; dryRun?: unknown } = {};
+  try {
+    body = (await req.json()) as typeof body;
+  } catch {
+  }
+
+  try {
+    const summary = await runDiscoveryScan({
+      providers: parseProviders(body.providers),
+      dryRun: body.dryRun === true,
+    });
+    return NextResponse.json(summary);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

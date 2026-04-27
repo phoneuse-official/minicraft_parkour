@@ -23,12 +23,12 @@ export function getVariantPropsPath(
   companyId: CompanyId,
   variantId: string,
 ): string {
-  return `public/generated/${getCompanyScopedVariantId(companyId, variantId)}.json`;
+  return `${getCompanyScopedVariantId(companyId, variantId)}.json`;
 }
 
 export function getVariantOutputPath(
   companyId: CompanyId,
   variantId: string,
 ): string {
-  return `public/generated/renders/${getCompanyScopedVariantId(companyId, variantId)}.mp4`;
+  return `renders/${getCompanyScopedVariantId(companyId, variantId)}.mp4`;
 }
