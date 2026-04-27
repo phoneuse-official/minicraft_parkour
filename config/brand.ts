@@ -17,6 +17,8 @@ export type CompanyConfig = {
   bridgeLines: string[];
   productSolutionLines: string[];
   productHookLine: string;
+  engagementStrategy: string[];
+  brollStrategy: string[];
   discountCtaText: string;
   defaultScript: string;
   defaultManualPost: string;
@@ -66,13 +68,27 @@ export const COMPANY_CONFIGS: Record<CompanyId, CompanyConfig> = {
     ],
     productHookLine:
       "InterviewCoder is the backup brain for coding interviews.",
+    engagementStrategy: [
+      "Open with high-urgency job-market hooks like 'being unemployed in 2026 is a crime', 'nobody will tell you this', or 'this free resource can land you a job faster'.",
+      "Use comment/save utility bait: underrated job sites, GitHub repos, free certifications, resume cheats, roadmaps, and tool lists.",
+      "Turn free resources, GitHub repos, roadmaps, cheat sheets, AI hiring shifts, and tool comparisons into the middle proof.",
+      "Use the payoff pattern: the resource gets you into the interview, InterviewCoder gets you through the live round.",
+      "Frame InterviewCoder around live panic, explaining tradeoffs out loud, edge cases, and not going mute under pressure.",
+    ],
+    brollStrategy: [
+      "Target B-roll on roughly 60% of lines; the 60 analyzed reels averaged 58% B-roll frames.",
+      "Use meme/reaction visuals for panic, rejection, vibe checks, blanking, and punchlines.",
+      "Use app screenshots, GitHub pages, roadmaps, job sites, certification pages, resume sheets, or tool UI for concrete resources and workflow steps.",
+      "Use code, terminal, system-design diagrams, charts, and screenshot text when the line claims technical credibility or gives a list.",
+      "Keep each B-roll flash short, around 2 seconds, and anchor it to the exact phrase being spoken.",
+    ],
     discountCtaText: "Use interviewpeter20 for 20% discount.",
-    defaultScript: `Peter: Coding interviews are just panic with a timer.
-Stewie: Finally, a hiring process designed by a raccoon on espresso.
-Peter: You blank once and suddenly binary search feels illegal.
-Stewie: So what, you just stare at the interviewer until they pity you?
-Peter: No. InterviewCoder helps structure the approach, edge cases, and tradeoffs.
-Stewie: A backup brain for the live round. Disturbingly useful.
+    defaultScript: `Peter: Bro, you can grind LeetCode all day and still get rejected.
+Stewie: Wait, you solved the problem and still fumbled the interview?
+Peter: Yeah. I knew the code, then went full mute explaining tradeoffs.
+Stewie: So the cheat sheet gets you ready, but the live round still cooks you.
+Peter: Exactly. InterviewCoder helps with the approach, edge cases, and complexity while I talk.
+Stewie: A backup brain for the part where humans start judging you.
 Peter: Use interviewpeter20 for 20% discount.`,
     defaultManualPost: `Most candidates do not fail coding interviews because they know nothing.
 
@@ -80,12 +96,12 @@ They fail because the timer starts, pressure hits, and their thoughts stop comin
 
 InterviewCoder helps turn coding interview panic into structured approaches, edge cases, complexity analysis, and clearer explanations.`,
     integrationExample: [
-      "Peter: Coding interviews are not testing skill anymore. They are testing if your brain can survive a timer.",
-      "Stewie: Wonderful. A panic attack with syntax highlighting.",
-      "Peter: Exactly. You know the pattern, then the interviewer stares and suddenly arrays feel illegal.",
-      "Stewie: So how do you not combust during the live round?",
-      "Peter: InterviewCoder helps with the approach, edge cases, complexity, and tradeoffs while you explain.",
-      "Stewie: A backup brain for interviews. Use interviewpeter20 for 20% discount.",
+      "Peter: Being unemployed in 2026 is a crime because these underrated job sites are everywhere.",
+      "Stewie: Wonderful. So LinkedIn is just a landfill with networking features.",
+      "Peter: The sites get you interviews, but the live coding round is where people freeze.",
+      "Stewie: So I finally get the call and forget what an array is.",
+      "Peter: InterviewCoder helps with the approach, edge cases, and tradeoffs while you talk.",
+      "Stewie: The resource gets you in. InterviewCoder gets you through it. Use interviewpeter20 for 20% discount.",
     ],
   },
   cluely: {
@@ -128,13 +144,27 @@ InterviewCoder helps turn coding interview panic into structured approaches, edg
     ],
     productHookLine:
       "Cluely is real-time help for interviews, meetings, and calls.",
+    engagementStrategy: [
+      "Open with job-market urgency, hidden opportunities, free certifications, resume cheats, or underrated sites.",
+      "Use comment-bait utility framing: the viewer should feel they need to save, comment, or DM to get the list.",
+      "Make the middle a fast list of concrete resources, roles, platforms, or career sectors.",
+      "Use the payoff pattern: the opportunity gets attention, Cluely helps the viewer answer live when the call happens.",
+      "Frame Cluely as a real-time learning guide and backup brain for interviews, meetings, and high-pressure calls.",
+    ],
+    brollStrategy: [
+      "Target B-roll on more than half of lines; winning Cluely reels had about 56% B-roll frames.",
+      "Use meme/reaction visuals for unemployment panic, confusion, and punchlines.",
+      "Use screenshot text and app screenshots for job boards, certifications, resume sheets, GitHub repos, and lists.",
+      "Use chart/data visuals when the line mentions growth, rankings, salary, or market size.",
+      "Use generated images for futuristic AI or robot concepts; avoid generic stock unless no proof visual exists.",
+    ],
     discountCtaText: "Use cluelypeter20 for 20% discount.",
-    defaultScript: `Peter: Meetings are just jump scares with calendars.
-Stewie: Correct. One question from your boss and your brain becomes soup.
-Peter: Exactly. You know the answer, but the call pressure deletes your personality.
-Stewie: So how do you stop sounding like a broken printer?
-Peter: Cluely helps understand the conversation and gives you better prompts in real time.
-Stewie: A live backup brain for calls. Horrifying. Useful.
+    defaultScript: `Peter: Being unprepared on a live call in 2026 is a crime.
+Stewie: Fantastic. My boss asks one question and I become a loading screen.
+Peter: The opportunity is everywhere, but the call is where people freeze.
+Stewie: So I find the job, then immediately forget how language works.
+Peter: Cluely helps understand the conversation and gives prompts in real time.
+Stewie: A live backup brain for interviews and meetings.
 Peter: Use cluelypeter20 for 20% discount.`,
     defaultManualPost: `Most people do not freeze on calls because they are unprepared.
 
@@ -142,12 +172,12 @@ They freeze because the moment gets live, the pressure spikes, and they cannot t
 
 Cluely helps during interviews, meetings, and calls by giving real-time context and prompts when your brain starts buffering.`,
     integrationExample: [
-      "Peter: Your boss asks one serious question and suddenly your brain opens a loading screen.",
-      "Stewie: A classic workplace concussion without the health benefits.",
-      "Peter: Exactly. You know what you mean, but the call pressure makes you speak in broken printer.",
-      "Stewie: So what saves you before everyone notices?",
-      "Peter: Cluely helps understand the call context and gives you better prompts in real time.",
-      "Stewie: A live backup brain for calls. Use cluelypeter20 for 20% discount.",
+      "Peter: These underrated sites are full of job opportunities and nobody is looking there.",
+      "Stewie: Wonderful. More tabs to open while unemployed.",
+      "Peter: The sites get you interviews, but the live call is where people freeze.",
+      "Stewie: So I finally get the call and instantly forget my own resume.",
+      "Peter: Cluely gives real-time context and prompts while the conversation happens.",
+      "Stewie: The opportunity gets you in. Cluely helps you answer. Use cluelypeter20 for 20% discount.",
     ],
   },
 };

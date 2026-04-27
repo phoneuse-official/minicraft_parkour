@@ -10,11 +10,17 @@ import {
 import { MainComposition } from "@/remotion/MainComposition";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import type { VideoVariant } from "@/lib/variant";
+import {
+  VariantCardGrid,
+  type VariantCard,
+  type VariantRenderState,
+} from "@/app/_components/VariantCardGrid";
 import type {
   GenerateResponse,
   LinkedinExtractResponse,
   LinkedinPost,
   MainCompositionInputProps,
+  ViralRewriteAcceptedResponse,
   ViralRewriteResponse,
 } from "@/lib/types";
 
@@ -40,25 +46,6 @@ type RenderState =
 
 type PlayingAudioState = string | null;
 
-type VariantPreviewState =
-  | { kind: "idle" }
-  | { kind: "loading"; progress: number; stage: string }
-  | { kind: "ready"; props: MainCompositionInputProps; response: GenerateResponse }
-  | { kind: "error"; message: string };
-
-type VariantRenderState =
-  | { kind: "idle" }
-  | { kind: "queued" }
-  | { kind: "rendering"; progress: number; stage: string }
-  | { kind: "rendered"; at: number }
-  | { kind: "error"; message: string };
-
-type VariantCard = {
-  variant: VideoVariant;
-  preview: VariantPreviewState;
-  render: VariantRenderState;
-};
-
 type ExtractState =
   | { kind: "idle" }
   | { kind: "loading" }
@@ -68,12 +55,37 @@ type ExtractState =
 type RewriteState =
   | { kind: "idle" }
   | { kind: "loading" }
-  | { kind: "ready"; response: ViralRewriteResponse }
+  | { kind: "ready"; response: ViralRewriteAcceptedResponse }
   | { kind: "error"; message: string };
 
 type CopyState = {
   value: string | null;
 };
+
+function createVariantRunId() {
+  const random =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID().split("-")[0]
+      : Math.random().toString(36).slice(2, 10);
+
+  return `run-${Date.now().toString(36)}-${random}`;
+}
+
+function updateVariantCardAtIndex(
+  cards: VariantCard[],
+  cardIndex: number,
+  variantId: string,
+  update: (card: VariantCard) => VariantCard,
+) {
+  const existing = cards[cardIndex];
+  if (!existing || existing.variant.id !== variantId) {
+    return cards;
+  }
+
+  const next = [...cards];
+  next[cardIndex] = update(existing);
+  return next;
+}
 
 export default function Home() {
   const [selectedCompanyId, setSelectedCompanyId] =
@@ -159,7 +171,7 @@ export default function Home() {
         extractState.kind === "ready"
           ? extractState.post
           : ({
-              sourceUrl: linkedinUrl.trim() || "manual://linkedin-post",
+              sourceUrl: linkedinUrl.trim() || "manual://social-post",
               canonicalUrl: linkedinUrl.trim() || null,
               authorName: manualAuthor.trim() || null,
               authorHeadline: null,
@@ -176,7 +188,7 @@ export default function Home() {
       if (post.postText.trim() === "") {
         setRewriteState({
           kind: "error",
-          message: "Paste LinkedIn post text before regenerating hooks.",
+          message: "Paste source text before regenerating hooks.",
         });
         return;
       }
@@ -200,7 +212,15 @@ export default function Home() {
         return;
       }
 
-      setRewriteState({ kind: "ready", response: data as ViralRewriteResponse });
+      const rewrite = data as ViralRewriteResponse;
+      if (rewrite.kind === "rejected") {
+        setRewriteState({
+          kind: "error",
+          message: rewrite.bridgePlan.judgeReasoning,
+        });
+        return;
+      }
+      setRewriteState({ kind: "ready", response: rewrite });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setRewriteState({ kind: "error", message });
@@ -215,19 +235,29 @@ export default function Home() {
     setRenderState({ kind: "idle" });
   }, []);
 
+  const handleEditVariantScript = useCallback((variantId: string, nextScript: string) => {
+    setVariantCards((current) =>
+      current.map((card) =>
+        card.variant.id === variantId
+          ? {
+              ...card,
+              variant: { ...card.variant, script: nextScript },
+              preview: { kind: "idle" },
+              render: { kind: "idle" },
+            }
+          : card,
+      ),
+    );
+  }, []);
+
   const generateVariantPreview = useCallback(
     async (variant: VideoVariant, cardIndex: number) => {
-      setVariantCards((current) => {
-        const next = [...current];
-        const existing = next[cardIndex];
-        if (existing) {
-          next[cardIndex] = {
-            ...existing,
-            preview: { kind: "loading", progress: 0, stage: "starting" },
-          };
-        }
-        return next;
-      });
+      setVariantCards((current) =>
+        updateVariantCardAtIndex(current, cardIndex, variant.id, (card) => ({
+          ...card,
+          preview: { kind: "loading", progress: 0, stage: "starting" },
+        })),
+      );
 
       try {
         const res = await fetch("/api/generate", {
@@ -245,17 +275,12 @@ export default function Home() {
 
         if (!res.ok || !res.body) {
           const data = await res.json();
-          setVariantCards((current) => {
-            const next = [...current];
-            const existing = next[cardIndex];
-            if (existing) {
-              next[cardIndex] = {
-                ...existing,
-                preview: { kind: "error", message: data.error ?? `HTTP ${res.status}` },
-              };
-            }
-            return next;
-          });
+          setVariantCards((current) =>
+            updateVariantCardAtIndex(current, cardIndex, variant.id, (card) => ({
+              ...card,
+              preview: { kind: "error", message: data.error ?? `HTTP ${res.status}` },
+            })),
+          );
           return;
         }
 
@@ -285,80 +310,55 @@ export default function Home() {
 
             if (currentEvent === "progress") {
               const { progress, stage } = payload as { progress: number; stage: string };
-              setVariantCards((current) => {
-                const next = [...current];
-                const existing = next[cardIndex];
-                if (existing) {
-                  next[cardIndex] = {
-                    ...existing,
-                    preview: { kind: "loading", progress, stage },
-                  };
-                }
-                return next;
-              });
+              setVariantCards((current) =>
+                updateVariantCardAtIndex(current, cardIndex, variant.id, (card) => ({
+                  ...card,
+                  preview: { kind: "loading", progress, stage },
+                })),
+              );
             } else if (currentEvent === "done") {
               finalResponse = payload as GenerateResponse;
             } else if (currentEvent === "error") {
               const { message } = payload as { message: string };
-              setVariantCards((current) => {
-                const next = [...current];
-                const existing = next[cardIndex];
-                if (existing) {
-                  next[cardIndex] = {
-                    ...existing,
-                    preview: { kind: "error", message },
-                  };
-                }
-                return next;
-              });
+              setVariantCards((current) =>
+                updateVariantCardAtIndex(current, cardIndex, variant.id, (card) => ({
+                  ...card,
+                  preview: { kind: "error", message },
+                })),
+              );
               return;
             }
           }
         }
 
         if (!finalResponse) {
-          setVariantCards((current) => {
-            const next = [...current];
-            const existing = next[cardIndex];
-            if (existing) {
-              next[cardIndex] = {
-                ...existing,
-                preview: { kind: "error", message: "Generation ended unexpectedly." },
-              };
-            }
-            return next;
-          });
+          setVariantCards((current) =>
+            updateVariantCardAtIndex(current, cardIndex, variant.id, (card) => ({
+              ...card,
+              preview: { kind: "error", message: "Generation ended unexpectedly." },
+            })),
+          );
           return;
         }
 
-        setVariantCards((current) => {
-          const next = [...current];
-          const existing = next[cardIndex];
-          if (existing) {
-            next[cardIndex] = {
-              ...existing,
-              preview: {
-                kind: "ready",
-                props: toFrameSegments(finalResponse),
-                response: finalResponse,
-              },
-            };
-          }
-          return next;
-        });
+        setVariantCards((current) =>
+          updateVariantCardAtIndex(current, cardIndex, variant.id, (card) => ({
+            ...card,
+            preview: {
+              kind: "ready",
+              props: toFrameSegments(finalResponse),
+              response: finalResponse,
+            },
+          })),
+        );
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        setVariantCards((current) => {
-          const next = [...current];
-          const existing = next[cardIndex];
-          if (existing) {
-            next[cardIndex] = {
-              ...existing,
-              preview: { kind: "error", message },
-            };
-          }
-          return next;
-        });
+        setVariantCards((current) =>
+          updateVariantCardAtIndex(current, cardIndex, variant.id, (card) => ({
+            ...card,
+            preview: { kind: "error", message },
+          })),
+        );
       }
     },
     [extractState, linkedinUrl, manualPost, selectedCompanyId],
@@ -366,12 +366,14 @@ export default function Home() {
 
   const handleRewrite = useCallback(async () => {
     setRewriteState({ kind: "loading" });
+    setVariantCards([]);
+    setRenderQueue([]);
     try {
       const post =
         extractState.kind === "ready"
           ? extractState.post
           : ({
-              sourceUrl: linkedinUrl.trim() || "manual://linkedin-post",
+              sourceUrl: linkedinUrl.trim() || "manual://social-post",
               canonicalUrl: linkedinUrl.trim() || null,
               authorName: manualAuthor.trim() || null,
               authorHeadline: null,
@@ -390,7 +392,7 @@ export default function Home() {
       if (post.postText.trim() === "") {
         setRewriteState({
           kind: "error",
-          message: "Paste LinkedIn post text before generating scripts.",
+          message: "Paste source text before generating scripts.",
         });
         return;
       }
@@ -414,6 +416,13 @@ export default function Home() {
         return;
       }
       const rewrite = data as ViralRewriteResponse;
+      if (rewrite.kind === "rejected") {
+        setRewriteState({
+          kind: "error",
+          message: rewrite.bridgePlan.judgeReasoning,
+        });
+        return;
+      }
       setRewriteState({ kind: "ready", response: rewrite });
 
       const recommended =
@@ -424,10 +433,11 @@ export default function Home() {
         (variant) => variant.id !== rewrite.recommendedVariantId,
       );
 
+      const variantRunId = createVariantRunId();
       const nextVariantCards: VariantCard[] = [
         {
           variant: {
-            id: "variant-1",
+            id: `${variantRunId}-variant-1`,
             title: "Best script · no B-roll",
             script: recommended.script,
             enableBroll: false,
@@ -438,7 +448,7 @@ export default function Home() {
         },
         {
           variant: {
-            id: "variant-2",
+            id: `${variantRunId}-variant-2`,
             title: "Best script · with B-roll",
             script: recommended.script,
             enableBroll: true,
@@ -449,7 +459,7 @@ export default function Home() {
         },
         {
           variant: {
-            id: "variant-3",
+            id: `${variantRunId}-variant-3`,
             title: alternates[0]?.title ?? "Alternate script A",
             script: alternates[0]?.script ?? recommended.script,
             enableBroll: true,
@@ -459,7 +469,7 @@ export default function Home() {
         },
         {
           variant: {
-            id: "variant-4",
+            id: `${variantRunId}-variant-4`,
             title: alternates[1]?.title ?? "Alternate script B",
             script: alternates[1]?.script ?? recommended.script,
             enableBroll: true,
@@ -926,14 +936,15 @@ export default function Home() {
         <section className="flex flex-col gap-6">
           <header className="space-y-3">
             <p className="text-sm uppercase tracking-[0.3em] text-yellow-400">
-              LinkedIn Post to Video
+              Social Link to Video
             </p>
             <h1 className="text-4xl font-bold tracking-tight">
               Paste a post. Get a Peter and Stewie video.
             </h1>
             <p className="max-w-3xl text-sm leading-6 text-zinc-400">
-              1. Paste a LinkedIn URL or post text. 2. Generate Peter and Stewie
-              scripts. 3. Compare 4 video variants and render the winners.
+              1. Paste a LinkedIn, X/Twitter, Reddit, or GitHub URL. 2.
+              Generate Peter and Stewie scripts. 3. Compare 4 video variants and
+              render the winners.
             </p>
             <div className="inline-flex flex-wrap items-center gap-2 rounded-full border border-yellow-400/40 bg-yellow-400/10 px-4 py-2 text-xs font-medium text-yellow-100">
               <span className="uppercase tracking-[0.18em] text-yellow-300">
@@ -951,15 +962,17 @@ export default function Home() {
 
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5">
             <div className="mb-3 flex items-center justify-between gap-3">
-              <h2 className="text-lg font-semibold">Step 1: Add the post</h2>
-              <span className="text-xs text-zinc-500">Apify-backed</span>
+              <h2 className="text-lg font-semibold">Step 1: Add the source</h2>
+              <span className="text-xs text-zinc-500">
+                LinkedIn, X, Reddit, GitHub
+              </span>
             </div>
             <div className="space-y-3">
               <input
                 className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-4 py-3 text-sm text-zinc-100 outline-none transition focus:border-yellow-400"
                 value={linkedinUrl}
                 onChange={(event) => setLinkedinUrl(event.target.value)}
-                placeholder="Paste a LinkedIn post URL"
+                placeholder="Paste a LinkedIn, X/Twitter, Reddit, or GitHub URL"
               />
               <div className="flex flex-wrap gap-3">
                 <button
@@ -1014,7 +1027,7 @@ export default function Home() {
               <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
                 <div className="mb-3 flex items-center justify-between gap-3">
                   <h3 className="text-sm font-semibold text-zinc-100">
-                    Paste post manually
+                    Paste source manually
                   </h3>
                   <span className="text-xs text-zinc-500">
                     If the scraper fails
@@ -1038,10 +1051,10 @@ export default function Home() {
                   className="mt-3 h-48 w-full rounded-xl border border-zinc-700 bg-zinc-900 p-4 text-sm leading-6 text-zinc-100 outline-none transition focus:border-yellow-400"
                   value={manualPost}
                   onChange={(event) => setManualPost(event.target.value)}
-                  placeholder="Paste the original LinkedIn post text here if the scraper fails"
+                  placeholder="Paste the original post text here if extraction fails"
                 />
                 <p className="mt-2 text-xs text-zinc-500">
-                  If scraping fails, paste the original post here and click
+                  If extraction fails, paste the original source text here and click
                   `Generate Peter & Stewie scripts`.
                 </p>
               </div>
@@ -1054,6 +1067,11 @@ export default function Home() {
 
               {rewriteState.kind === "ready" && (
                 <div className="space-y-3">
+                  {rewriteState.response.bridgeWarning && (
+                    <div className="rounded-xl border border-yellow-400/50 bg-yellow-400/10 p-3 text-sm text-yellow-100">
+                      {rewriteState.response.bridgeWarning}
+                    </div>
+                  )}
                   <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
                     <div className="mb-3 flex items-center justify-between gap-3">
                       <h3 className="text-sm font-semibold text-zinc-100">
@@ -1235,7 +1253,11 @@ export default function Home() {
             <textarea
               className="h-72 w-full rounded-xl border border-zinc-700 bg-zinc-900 p-4 font-mono text-sm leading-6 text-zinc-100 outline-none transition focus:border-yellow-400"
               value={script}
-              onChange={(event) => setScript(event.target.value)}
+              onChange={(event) => {
+                setScript(event.target.value);
+                setState({ kind: "idle" });
+                setRenderState({ kind: "idle" });
+              }}
               spellCheck={false}
             />
 
@@ -1397,142 +1419,16 @@ export default function Home() {
         </section>
 
         <section className="flex flex-col gap-4">
-          {variantCards.length > 0 && (
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5">
-              <div className="mb-4 flex items-center justify-between">
-                <h2 className="text-xl font-semibold">Video Variants</h2>
-                <span className="text-xs uppercase tracking-[0.2em] text-zinc-500">
-                  4 outputs
-                </span>
-              </div>
-              <div className="grid gap-4 md:grid-cols-2">
-                {variantCards.map((card) => {
-                  const previewFrames =
-                    card.preview.kind === "ready"
-                      ? card.preview.props.segments.reduce(
-                          (sum, segment) => sum + segment.durationInFrames,
-                          0,
-                        )
-                      : 1;
-
-                  return (
-                    <article
-                      key={card.variant.id}
-                      className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-4"
-                    >
-                      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-                        <span className="rounded bg-zinc-800 px-2 py-1 font-semibold text-zinc-100">
-                          {card.variant.title}
-                        </span>
-                        <span className="rounded bg-zinc-900 px-2 py-1 text-zinc-400">
-                          B-roll: {card.variant.enableBroll ? "on" : "off"}
-                        </span>
-                        {card.variant.recommended && (
-                          <span className="rounded bg-yellow-400 px-2 py-1 font-semibold text-black">
-                            best script
-                          </span>
-                        )}
-                      </div>
-
-                      <p className="mb-3 text-sm leading-6 whitespace-pre-wrap text-zinc-300">
-                        {card.variant.script.split(/\r?\n/).slice(0, 2).join("\n")}
-                      </p>
-
-                      <div
-                        className="overflow-hidden rounded-2xl border border-zinc-800 bg-black"
-                        style={{ aspectRatio: "9 / 16" }}
-                      >
-                        {card.preview.kind === "ready" ? (
-                          <Player
-                            component={MainComposition}
-                            durationInFrames={previewFrames}
-                            fps={30}
-                            compositionWidth={1080}
-                            compositionHeight={1920}
-                            inputProps={card.preview.props}
-                            controls
-                            style={{ width: "100%", height: "100%" }}
-                          />
-                        ) : card.preview.kind === "loading" ? (
-                          <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center text-sm text-zinc-500">
-                            <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800">
-                              <div
-                                className="h-full bg-yellow-400 transition-[width] duration-200"
-                                style={{ width: `${Math.round(card.preview.progress * 100)}%` }}
-                              />
-                            </div>
-                            <span>{card.preview.stage}</span>
-                          </div>
-                        ) : card.preview.kind === "error" ? (
-                          <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm text-red-300">
-                            {card.preview.message}
-                          </div>
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm text-zinc-600">
-                            Preview not generated yet.
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="mt-4 flex flex-wrap gap-3">
-                        <button
-                          onClick={() => handleUseVariant(card.variant.script)}
-                          className="inline-flex items-center justify-center rounded-xl bg-yellow-400 px-4 py-2 text-sm font-bold text-black transition hover:bg-yellow-300"
-                        >
-                          Use this script
-                        </button>
-                        <button
-                          onClick={() => void handleCopyText(card.variant.script, card.variant.id)}
-                          className="inline-flex items-center justify-center rounded-xl border border-zinc-700 px-4 py-2 text-sm font-bold text-zinc-200 transition hover:border-zinc-500 hover:bg-zinc-900"
-                        >
-                          {copyState.value === card.variant.id ? "Copied" : "Copy script"}
-                        </button>
-                        <button
-                          onClick={() => void handleRenderVariant(card.variant.id)}
-                          disabled={card.preview.kind !== "ready" || card.render.kind === "rendering"}
-                          className="inline-flex items-center justify-center rounded-xl border border-yellow-400 px-4 py-2 text-sm font-bold text-yellow-400 transition hover:bg-yellow-400 hover:text-black disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          {card.render.kind === "queued"
-                            ? "Queued"
-                            : card.render.kind === "rendering"
-                              ? `Creating MP4… ${Math.round(card.render.progress * 100)}%`
-                              : "Create MP4"}
-                        </button>
-                        {card.render.kind === "rendered" && (
-                          <a
-                            key={`${card.variant.id}-${card.render.at}`}
-                            href={`/api/render/file?companyId=${selectedCompanyId}&variantId=${card.variant.id}&t=${card.render.at}`}
-                            download
-                            className="inline-flex items-center justify-center rounded-xl border border-green-400 px-4 py-2 text-sm font-bold text-green-400 transition hover:bg-green-400 hover:text-black"
-                          >
-                            Download video
-                          </a>
-                        )}
-                      </div>
-
-                      {card.render.kind === "idle" && card.preview.kind === "ready" && (
-                        <p className="mt-3 text-xs text-zinc-500">
-                          Click `Create MP4` to generate the final downloadable video.
-                        </p>
-                      )}
-
-                      {card.render.kind === "rendered" && (
-                        <p className="mt-3 text-xs text-green-400">
-                          Your final video is ready. Click `Download video`.
-                        </p>
-                      )}
-
-                      {card.render.kind === "error" && (
-                        <div className="mt-3 rounded-xl border border-red-700 bg-red-950 p-3 text-sm whitespace-pre-wrap text-red-200">
-                          {card.render.message}
-                        </div>
-                      )}
-                    </article>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+          <VariantCardGrid
+            cards={variantCards}
+            companyId={selectedCompanyId}
+            copyValue={copyState.value}
+            onEditScript={handleEditVariantScript}
+            onGeneratePreview={(variant, index) => void generateVariantPreview(variant, index)}
+            onUseScript={handleUseVariant}
+            onCopyScript={(value, key) => void handleCopyText(value, key)}
+            onRender={(variantId) => void handleRenderVariant(variantId)}
+          />
 
           <div className="flex items-center justify-between">
             <h2 className="text-xl font-semibold">Preview</h2>

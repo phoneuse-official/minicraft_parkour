@@ -1,13 +1,10 @@
 import "server-only";
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import path from "node:path";
 
 import type { CompanyId } from "@/config/brand";
-import type { HistoryEntry, LinkedinPost, ViralRewriteResponse } from "./types";
-
-const GENERATED_DIR = path.join(process.cwd(), "public", "generated");
-const HISTORY_PATH = path.join(GENERATED_DIR, "history.json");
+import { GENERATED_DIR, HISTORY_PATH } from "@/lib/generatedPaths";
+import type { HistoryEntry, LinkedinPost, ViralRewriteAcceptedResponse } from "./types";
 
 function toId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -35,7 +32,7 @@ async function writeHistory(entries: HistoryEntry[]) {
 
 export async function appendHistoryEntry(
   post: LinkedinPost,
-  rewrite: ViralRewriteResponse,
+  rewrite: ViralRewriteAcceptedResponse,
 ): Promise<HistoryEntry> {
   const entries = await readHistory();
   const entry: HistoryEntry = {

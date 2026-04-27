@@ -44,5 +44,6 @@ next-env.d.ts
 # brainrot generator artifacts
 public/generated/
 public/generated/renders/
+public/generated/instagram-videos/
 out.mp4
 out-*.mp4

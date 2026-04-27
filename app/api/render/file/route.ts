@@ -1,9 +1,9 @@
-import path from "node:path";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { getCompanyConfig } from "@/config/brand";
-import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
+import { getGeneratedRenderPath } from "@/lib/generatedPaths";
+import { isSafeVariantId } from "@/lib/variant";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -34,14 +34,7 @@ export async function GET(req: Request) {
     );
   }
 
-  const scopedVariantId = getCompanyScopedVariantId(company.id, variantId);
-  const outputPath = path.join(
-    process.cwd(),
-    "public",
-    "generated",
-    "renders",
-    `${scopedVariantId}.mp4`,
-  );
+  const outputPath = getGeneratedRenderPath(company.id, variantId);
 
   let stats;
   try {
