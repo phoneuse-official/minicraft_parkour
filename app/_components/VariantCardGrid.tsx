@@ -3,6 +3,7 @@
 import { Player } from "@remotion/player";
 
 import { MainComposition } from "@/remotion/MainComposition";
+import { getCompositionDurationFrames } from "@/lib/compositionTiming";
 import type { GenerateResponse, MainCompositionInputProps } from "@/lib/types";
 import type { VideoVariant } from "@/lib/variant";
 import type { CompanyId } from "@/config/brand";
@@ -63,10 +64,7 @@ export function VariantCardGrid({
         {cards.map((card, index) => {
           const previewFrames =
             card.preview.kind === "ready"
-              ? card.preview.props.segments.reduce(
-                  (sum, segment) => sum + segment.durationInFrames,
-                  0,
-                )
+              ? getCompositionDurationFrames(card.preview.props.segments)
               : 1;
 
           return (

@@ -2,6 +2,7 @@
 import { Composition } from "remotion";
 import { MainComposition } from "./MainComposition";
 import { COMPANY_CONFIGS, DEFAULT_COMPANY_ID } from "@/config/brand";
+import { getCompositionDurationFrames } from "@/lib/compositionTiming";
 import type { MainCompositionInputProps } from "@/lib/types";
 
 // Hardcoded fallback props so Remotion Studio can render something without
@@ -14,6 +15,7 @@ const DEFAULT_PROPS: MainCompositionInputProps = {
   fps: 30,
   companyId: DEFAULT_COMPANY_ID,
   companyAssetFolder: COMPANY_CONFIGS[DEFAULT_COMPANY_ID].assetFolder,
+  background: null,
   segments: [
     {
       id: "seg-000",
@@ -94,10 +96,7 @@ const DEFAULT_PROPS: MainCompositionInputProps = {
   ],
 };
 
-const totalFrames = DEFAULT_PROPS.segments.reduce(
-  (sum, s) => sum + s.durationInFrames,
-  0,
-);
+const totalFrames = getCompositionDurationFrames(DEFAULT_PROPS.segments);
 
 export const RemotionRoot: React.FC = () => {
   return (
@@ -113,10 +112,7 @@ export const RemotionRoot: React.FC = () => {
         // `calculateMetadata` lets the real frontend pass different-length
         // input props at render time and adjusts durationInFrames dynamically.
         calculateMetadata={({ props }) => {
-          const total = props.segments.reduce(
-            (sum, s) => sum + s.durationInFrames,
-            0,
-          );
+          const total = getCompositionDurationFrames(props.segments);
           return {
             durationInFrames: Math.max(1, total),
             props,

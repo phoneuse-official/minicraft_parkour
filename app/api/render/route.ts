@@ -10,7 +10,10 @@ import {
   getGeneratedPropsPath,
   getGeneratedRenderPath,
 } from "@/lib/generatedPaths";
-import type { MainCompositionInputProps } from "@/lib/types";
+import {
+  isSelectedBackgroundVideo,
+  type MainCompositionInputProps,
+} from "@/lib/types";
 import { isSafeVariantId } from "@/lib/variant";
 
 export const dynamic = "force-dynamic";
@@ -35,7 +38,17 @@ function encodeSse(event: string, data: unknown): Uint8Array {
 
 async function loadInputProps(filePath: string): Promise<MainCompositionInputProps> {
   const raw = await readFile(filePath, "utf8");
-  return JSON.parse(raw) as MainCompositionInputProps;
+  const props = JSON.parse(raw) as MainCompositionInputProps;
+  const background = isSelectedBackgroundVideo(props.background)
+    ? props.background
+    : null;
+  if (props.background != null && background === null) {
+    console.warn(`Render: discarding malformed background in ${filePath}`);
+  }
+  return {
+    ...props,
+    background,
+  };
 }
 
 export async function POST(req: Request) {
@@ -130,11 +143,16 @@ export async function POST(req: Request) {
             !source.startsWith(`${GENERATED_RENDERS_DIR}${path.sep}`),
         });
 
+        const envVariables = {
+          NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL ?? "",
+        };
+
         send("progress", { progress: 0.02, stage: "selecting" });
         const composition = await selectComposition({
           serveUrl: g.__remotionBundleUrl,
           id: COMPOSITION_ID,
           inputProps,
+          envVariables,
         });
 
         send("progress", { progress: 0.05, stage: "rendering" });
@@ -147,6 +165,7 @@ export async function POST(req: Request) {
           imageFormat: "jpeg",
           outputLocation: outputPath,
           inputProps,
+          envVariables,
           overwrite: true,
           jpegQuality: quality === "draft" ? 60 : 90,
           concurrency: RENDER_CONCURRENCY,
