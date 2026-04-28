@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "x": "tsx",
+    "probe:backgrounds": "node scripts/probe-backgrounds.mjs",
     "studio": "remotion studio remotion/index.ts",
     "render": "remotion render remotion/index.ts Main out.mp4"
   },

@@ -1,24 +1,34 @@
-// remotion/BackgroundLayer.tsx
-import { AbsoluteFill, Video, staticFile, useCurrentFrame } from "remotion";
+import {
+  AbsoluteFill,
+  OffthreadVideo,
+  Video,
+  staticFile,
+  useCurrentFrame,
+  useVideoConfig,
+} from "remotion";
+import { getBackgroundPublicUrl } from "@/config/backgroundVideos";
+import type { SelectedBackgroundVideo } from "@/lib/types";
 
 /**
- * Looping Minecraft parkour background. Plays muted and covers the full frame.
- * Rendered once at the composition root (not per-segment) so it plays
- * continuously across every segment.
- *
- * We use <Video loop /> rather than <OffthreadVideo>. OffthreadVideo is faster
- * for rendering long videos but it does NOT natively restart a clip that ends
- * before the composition does — a 30-second parkour clip behind a 90-second
- * script would freeze on its last frame for the remaining 60 seconds. <Video>
- * loads the whole clip into an HTMLVideoElement, which means the native `loop`
- * attribute does the right thing automatically. For a 16 MB background clip
- * this tradeoff is fine; dev preview and final render both loop correctly.
+ * Full-composition background. New generated props use an OffthreadVideo slice
+ * from the remote Supabase bucket; legacy props fall back to the old looping
+ * background.mp4 behavior bundled in /public.
  */
-export const BackgroundLayer: React.FC = () => {
+export const BackgroundLayer: React.FC<{
+  background: SelectedBackgroundVideo | null;
+}> = ({ background }) => {
   const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
   const scale = 1.05 + frame * 0.00003;
+  const mediaStyle = {
+    width: "100%",
+    height: "100%",
+    objectFit: "cover" as const,
+    filter: "blur(2px) brightness(0.8)",
+    transform: `scale(${scale})`,
+  };
 
-  return (
+  const fallback = (
     <AbsoluteFill>
       <Video
         src={staticFile("assets/background.mp4")}
@@ -26,13 +36,30 @@ export const BackgroundLayer: React.FC = () => {
         loop
         delayRenderTimeoutInMilliseconds={120000}
         delayRenderRetries={2}
-        style={{
-          width: "100%",
-          height: "100%",
-          objectFit: "cover",
-          filter: "blur(2px) brightness(0.8)",
-          transform: `scale(${scale})`,
-        }}
+        style={mediaStyle}
+      />
+    </AbsoluteFill>
+  );
+
+  if (!background) {
+    return fallback;
+  }
+
+  const remoteSrc = getBackgroundPublicUrl(background.path);
+
+  if (!remoteSrc) {
+    return fallback;
+  }
+
+  return (
+    <AbsoluteFill>
+      <OffthreadVideo
+        src={remoteSrc}
+        startFrom={Math.round(background.startSec * fps)}
+        muted
+        delayRenderTimeoutInMilliseconds={120000}
+        delayRenderRetries={2}
+        style={mediaStyle}
       />
     </AbsoluteFill>
   );

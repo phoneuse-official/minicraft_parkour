@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { getCompanyConfig } from "@/config/brand";
@@ -16,13 +16,32 @@ import { updateHistorySelection } from "@/lib/history";
 import { planSegments } from "@/lib/planner";
 import { normalizeForMatch, parseScript, ScriptParseError } from "@/lib/parseScript";
 import { toFrameSegments } from "@/lib/toFrameSegments";
-import type { GenerateResponse, InputSegment, RenderedSegment } from "@/lib/types";
+import {
+  isSelectedBackgroundVideo,
+  type GenerateResponse,
+  type InputSegment,
+  type MainCompositionInputProps,
+  type RenderedSegment,
+  type SelectedBackgroundVideo,
+} from "@/lib/types";
 import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
 import { transcribeWords } from "@/lib/whisper";
 
 export const dynamic = "force-dynamic";
 
 const HIGHLIGHT_COLORS = ["#EF4444", "#22C55E", "#3B82F6", "#F59E0B", "#A855F7"];
+
+async function readExistingBackground(
+  propsPath: string,
+): Promise<SelectedBackgroundVideo | null> {
+  try {
+    const raw = await readFile(propsPath, "utf8");
+    const props = JSON.parse(raw) as Partial<MainCompositionInputProps>;
+    return isSelectedBackgroundVideo(props.background) ? props.background : null;
+  } catch {
+    return null;
+  }
+}
 
 function stripJunkTokens(text: string): string {
   return text
@@ -137,6 +156,8 @@ export async function PATCH(req: Request) {
   const variantId = body.variantId;
 
   const scopedVariantId = getCompanyScopedVariantId(company.id, variantId);
+  const propsPath = getGeneratedPropsPath(company.id, variantId);
+  const existingBackground = await readExistingBackground(propsPath);
 
   const lines = body.script.split(/\r?\n/);
   if (body.lineNumber < 1 || body.lineNumber > lines.length) {
@@ -214,10 +235,11 @@ export async function PATCH(req: Request) {
     fps: 30,
     companyId: company.id,
     companyAssetFolder: company.assetFolder,
+    background: existingBackground,
     segments: rendered,
   };
   await writeFile(
-    getGeneratedPropsPath(company.id, variantId),
+    propsPath,
     JSON.stringify(toFrameSegments(response), null, 2),
   );
   await updateHistorySelection({

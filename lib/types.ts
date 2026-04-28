@@ -8,6 +8,31 @@ export type HighlightSource = "manual" | "inferred" | "none";
 export type BrollSource = "manual" | "brave" | "generated" | "klipy" | "giphy";
 export type BrollMediaType = "image" | "gif" | "video";
 
+export type SelectedBackgroundVideo = {
+  id: string;
+  path: string;
+  startSec: number;
+};
+
+export function isSelectedBackgroundVideo(
+  value: unknown,
+): value is SelectedBackgroundVideo {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+
+  const candidate = value as Partial<SelectedBackgroundVideo>;
+  return (
+    typeof candidate.id === "string" &&
+    candidate.id.length > 0 &&
+    typeof candidate.path === "string" &&
+    candidate.path.length > 0 &&
+    typeof candidate.startSec === "number" &&
+    Number.isFinite(candidate.startSec) &&
+    candidate.startSec >= 0
+  );
+}
+
 /**
  * A single word with its start and end time in seconds, relative to the
  * segment audio file.
@@ -94,6 +119,7 @@ export type GenerateResponse = {
   fps: 30;
   companyId: CompanyId;
   companyAssetFolder: string;
+  background: SelectedBackgroundVideo | null;
   segments: RenderedSegment[];
 };
 
@@ -136,6 +162,7 @@ export type MainCompositionInputProps = {
   fps: 30;
   companyId: CompanyId;
   companyAssetFolder: string;
+  background: SelectedBackgroundVideo | null;
   segments: FrameSegment[];
 };
 

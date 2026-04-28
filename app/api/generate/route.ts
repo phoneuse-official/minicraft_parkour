@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getCompanyConfig } from "@/config/brand";
+import { selectRandomBackgroundVideo } from "@/lib/backgroundSelection";
 import { parseScript, ScriptParseError, normalizeForMatch } from "@/lib/parseScript";
 import { synthesizeSpeech } from "@/lib/elevenlabs";
 import { transcribeWords } from "@/lib/whisper";
@@ -17,7 +18,12 @@ import {
 } from "@/lib/generatedPaths";
 import { updateHistorySelection } from "@/lib/history";
 import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
-import type { GenerateResponse, InputSegment, RenderedSegment } from "@/lib/types";
+import type {
+  GenerateResponse,
+  InputSegment,
+  MainCompositionInputProps,
+  RenderedSegment,
+} from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -309,12 +315,23 @@ export async function POST(req: Request) {
           fps: 30,
           companyId: company.id,
           companyAssetFolder: company.assetFolder,
+          background: null,
           segments: rendered.filter((segment): segment is RenderedSegment => segment !== null),
         };
 
         const frameProps = toFrameSegments(response);
+        response.background = selectRandomBackgroundVideo({
+          companyId: company.id,
+          fps: response.fps,
+          segments: frameProps.segments,
+        });
+        const renderProps: MainCompositionInputProps = {
+          ...frameProps,
+          background: response.background,
+        };
+
         const variantPath = getGeneratedPropsPath(company.id, variantId);
-        await writeFile(variantPath, JSON.stringify(frameProps, null, 2));
+        await writeFile(variantPath, JSON.stringify(renderProps, null, 2));
         await updateHistorySelection({
           companyId: company.id,
           sourceUrl: body.sourceUrl ?? null,

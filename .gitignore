@@ -47,3 +47,6 @@ public/generated/renders/
 public/generated/instagram-videos/
 out.mp4
 out-*.mp4
+
+# local Supabase background upload workspace (uploaded to Storage, not Git)
+public/assets/backgrounds/

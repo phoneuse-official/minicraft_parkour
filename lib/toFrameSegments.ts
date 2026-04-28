@@ -97,6 +97,7 @@ export function toFrameSegments(
     fps: 30,
     companyId: resp.companyId,
     companyAssetFolder: resp.companyAssetFolder,
+    background: resp.background ?? null,
     segments,
   };
 }

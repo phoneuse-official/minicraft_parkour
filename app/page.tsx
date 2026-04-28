@@ -8,6 +8,7 @@ import {
   type CompanyId,
 } from "@/config/brand";
 import { MainComposition } from "@/remotion/MainComposition";
+import { getCompositionDurationFrames } from "@/lib/compositionTiming";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import type { VideoVariant } from "@/lib/variant";
 import {
@@ -828,10 +829,7 @@ export default function Home() {
 
   const totalFrames = useMemo(() => {
     if (state.kind !== "ready") return 1;
-    return state.props.segments.reduce(
-      (sum, segment) => sum + segment.durationInFrames,
-      0,
-    );
+    return getCompositionDurationFrames(state.props.segments);
   }, [state]);
 
   const recommendedVariant = useMemo(() => getRecommendedVariant(), [getRecommendedVariant]);

@@ -10,6 +10,7 @@ import { CaptionLayer } from "./CaptionLayer";
 import { SfxLayer } from "./SfxLayer";
 
 export const MainComposition: React.FC<MainCompositionInputProps> = ({
+  background,
   companyAssetFolder,
   segments,
 }) => {
@@ -26,7 +27,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
   return (
     <AbsoluteFill style={{ backgroundColor: "black" }}>
       {/* Full-composition background (plays once across the whole video). */}
-      <BackgroundLayer />
+      <BackgroundLayer background={background ?? null} />
 
       {/* Per-segment layers wrapped in <Sequence>. */}
       {placedSegments.map((seg, i) => (
