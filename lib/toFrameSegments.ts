@@ -53,8 +53,15 @@ export function toFrameSegments(
   resp: GenerateResponse,
 ): MainCompositionInputProps {
   const fps = resp.fps;
+
+  // Accumulate time in seconds before converting so per-segment rounding
+  // errors don't stack across the timeline.
+  let accSec = 0;
   const segments: FrameSegment[] = resp.segments.map((seg) => {
-    const durationInFrames = Math.max(1, Math.round(seg.durationSec * fps));
+    const startFrame = Math.round(accSec * fps);
+    accSec += seg.durationSec;
+    const endFrame = Math.round(accSec * fps);
+    const durationInFrames = Math.max(1, endFrame - startFrame);
     const broll = seg.broll
       ? (() => {
           const startFrame = Math.max(0, Math.round(seg.broll.start * fps));

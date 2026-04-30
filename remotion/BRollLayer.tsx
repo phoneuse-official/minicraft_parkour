@@ -59,7 +59,7 @@ export const BRollLayer: React.FC<{ broll: FrameBroll }> = ({ broll }) => {
   const renderMedia = () => {
     switch (broll.mediaType) {
       case "video":
-        return <OffthreadVideo src={staticFile(src)} muted style={mediaStyle} />;
+        return <OffthreadVideo src={staticFile(src)} muted style={mediaStyle} delayRenderTimeoutInMilliseconds={120000} delayRenderRetries={2} />;
       case "gif":
         return (
           <Gif

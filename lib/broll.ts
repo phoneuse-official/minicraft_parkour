@@ -20,6 +20,7 @@ import { searchSerpApiImages } from "./serpapi";
 import type { PlannedSegment, RenderedBroll, Word } from "./types";
 
 const ASSETS_DIR = path.join(process.cwd(), "public", "assets");
+const PRODUCT_IMAGES_DIR = path.join(ASSETS_DIR, "product-images");
 const MAX_MEDIA_BYTES = 8_000_000;
 
 type DownloadedImage = {
@@ -86,6 +87,39 @@ function scoreBrandAsset(assetName: string, segment: PlannedSegment): number {
   return keywords.reduce((sum, keyword) => sum + (haystack.includes(keyword) ? 1 : 0), 0);
 }
 
+async function listProductScreenshots(companyId: string): Promise<string[]> {
+  try {
+    const dir = path.join(PRODUCT_IMAGES_DIR, companyId);
+    const entries = await readdir(dir, { withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => entry.name)
+      .filter((name) => /\.(png|jpg|jpeg|webp)$/i.test(name));
+  } catch {
+    return [];
+  }
+}
+
+async function resolveProductScreenshotBroll(
+  companyId: string,
+  usedBrollUrls?: Set<string>,
+): Promise<{ url: string; source: "manual"; mediaType: "image"; title?: string } | null> {
+  const all = await listProductScreenshots(companyId);
+  if (all.length === 0) return null;
+
+  const toUrl = (name: string) => `/assets/product-images/${companyId}/${name}`;
+  const unused = all.filter((name) => !usedBrollUrls?.has(toUrl(name)));
+  const pool = unused.length > 0 ? unused : all;
+
+  const pick = pool[Math.floor(Math.random() * pool.length)];
+  return {
+    url: toUrl(pick),
+    source: "manual",
+    mediaType: "image",
+    title: pick,
+  };
+}
+
 async function resolveBrandBroll(
   segment: PlannedSegment,
   company: CompanyConfig,
@@ -138,6 +172,24 @@ async function cacheImageBytes(
   await cacheToDisk({ bytes, dir: GENERATED_BROLL_DIR, filename: fileName });
 
   return generatedAssetUrl("broll", fileName);
+}
+
+function validateImageBytes(bytes: Buffer, mimeType: string): boolean {
+  if (bytes.length === 0) return false;
+  if (mimeType.includes("png")) {
+    return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  }
+  if (mimeType.includes("jpeg") || mimeType.includes("jpg")) {
+    return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (mimeType.includes("webp")) {
+    return (
+      bytes.length >= 12 &&
+      bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+    );
+  }
+  return bytes.length > 100;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -446,7 +498,9 @@ async function resolveAutoBroll(
       const winner = await chooseBestImageCandidate(segment, candidates, usedBrollUrls);
       if (winner) {
         const downloaded = await fetchImage(winner.imageUrl);
-        if (downloaded) {
+        if (downloaded && !validateImageBytes(downloaded.bytes, downloaded.mimeType)) {
+          console.warn(`[broll] Brave image failed magic-byte validation (${downloaded.mimeType}, ${downloaded.bytes.length}B), skipping.`);
+        } else if (downloaded) {
           const url = await cacheImageBytes(
             winner.imageUrl,
             downloaded.bytes,
@@ -484,6 +538,10 @@ async function resolveAutoBroll(
 
   try {
     const bytes = await generateImageWithOpenAI(plan.generationPrompt);
+    if (!validateImageBytes(bytes, "image/png")) {
+      console.warn(`[broll] DALL-E image failed validation (${bytes.length}B), skipping B-roll for this segment.`);
+      return null;
+    }
     const url = await cacheImageBytes(plan.generationPrompt, bytes, "image/png");
     return {
       url,
@@ -543,6 +601,13 @@ export async function resolveBrollForSegment(params: {
     const candidate = await resolveBrandBroll(segment, company);
     if (candidate && !usedBrollUrls?.has(candidate.url)) {
       resolved = { ...candidate, mediaType: "image" };
+    }
+  }
+
+  if (!resolved) {
+    const screenshot = await resolveProductScreenshotBroll(company.id, usedBrollUrls);
+    if (screenshot) {
+      resolved = screenshot;
     }
   }
 

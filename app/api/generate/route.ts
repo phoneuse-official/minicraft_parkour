@@ -1,13 +1,15 @@
 import { NextResponse } from "next/server";
+import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import { getCompanyConfig } from "@/config/brand";
 import { selectRandomBackgroundVideo } from "@/lib/backgroundSelection";
 import { parseScript, ScriptParseError, normalizeForMatch } from "@/lib/parseScript";
 import { synthesizeSpeech } from "@/lib/elevenlabs";
 import { transcribeWords } from "@/lib/whisper";
 import { getCharacter } from "@/config/characters";
-import { resolveSegmentDurationSec } from "@/lib/audioTiming";
+import { INTER_SEGMENT_PAUSE_SEC, resolveSegmentDurationSec } from "@/lib/audioTiming";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import { planSegments } from "@/lib/planner";
 import { resolveBrollForSegment } from "@/lib/broll";
@@ -26,6 +28,32 @@ import type {
 } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+const execFileAsync = promisify(execFile);
+
+function validateMp3Bytes(bytes: Buffer): boolean {
+  if (bytes.length < 3) return false;
+  // ID3-tagged MP3
+  if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return true;
+  // Raw MP3 frame sync: 0xFF followed by 0xE0–0xFF
+  if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return true;
+  return false;
+}
+
+async function measureMp3DurationSec(filePath: string): Promise<number | null> {
+  try {
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error",
+      "-show_entries", "format=duration",
+      "-of", "default=noprint_wrappers=1:nokey=1",
+      filePath,
+    ]);
+    const parsed = parseFloat(stdout.trim());
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 const HIGHLIGHT_COLORS = ["#EF4444", "#22C55E", "#3B82F6", "#F59E0B", "#A855F7"];
 const GENERATE_CONCURRENCY = 3;
@@ -253,6 +281,16 @@ export async function POST(req: Request) {
               await writeFile(filePath, mp3);
               const audioUrl = generatedAssetUrl(fileName);
 
+              if (!validateMp3Bytes(mp3)) {
+                console.warn(`[generate] TTS returned invalid audio for segment ${index + 1} (${mp3.length}B), skipping segment.`);
+                return { index, result: null };
+              }
+
+              const measuredSec = await measureMp3DurationSec(filePath);
+              if (measuredSec === null) {
+                console.warn(`[generate] ffprobe unavailable for ${fileName}, falling back to Whisper-estimated duration`);
+              }
+
               const rawWords = await transcribeWords(mp3);
               const alignedWords = alignScriptWords(spokenText, rawWords);
               const highlightIndices = resolveHighlightIndices(
@@ -265,7 +303,9 @@ export async function POST(req: Request) {
                 highlightColor: highlightIndices.get(wordIndex),
               }));
 
-              const durationSec = resolveSegmentDurationSec(words);
+              const durationSec = measuredSec !== null
+                ? measuredSec + INTER_SEGMENT_PAUSE_SEC
+                : resolveSegmentDurationSec(words);
 
               send("progress", {
                 stage: "broll",
@@ -304,7 +344,7 @@ export async function POST(req: Request) {
           );
 
           for (const item of batchResults) {
-            if (item.result.broll?.url) {
+            if (item.result !== null && item.result.broll?.url) {
               usedBrollUrls.add(item.result.broll.url);
             }
             rendered[item.index] = item.result;

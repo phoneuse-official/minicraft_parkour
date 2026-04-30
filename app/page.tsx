@@ -1447,6 +1447,7 @@ export default function Home() {
                 compositionHeight={1920}
                 inputProps={state.props}
                 controls
+                numberOfSharedAudioTags={10}
                 style={{ width: "100%", height: "100%" }}
               />
             ) : (

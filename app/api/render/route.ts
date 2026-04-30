@@ -169,6 +169,7 @@ export async function POST(req: Request) {
           overwrite: true,
           jpegQuality: quality === "draft" ? 60 : 90,
           concurrency: RENDER_CONCURRENCY,
+          timeoutInMilliseconds: 120_000,
           onProgress: ({ progress, stitchStage }) => {
             send("progress", {
               progress: 0.05 + progress * 0.95,

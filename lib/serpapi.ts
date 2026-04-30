@@ -48,6 +48,9 @@ export async function searchSerpApiImages(
   const response = await fetch(url);
   if (!response.ok) {
     const body = await response.text();
+    if (response.status === 429) {
+      console.warn("[broll] SerpAPI quota exhausted — falling back to Brave/DALL-E for ALL future searches this session. Rotate or top up SERPAPI_API_KEY.");
+    }
     throw new Error(`SerpAPI image search failed (${response.status}): ${body}`);
   }
 
