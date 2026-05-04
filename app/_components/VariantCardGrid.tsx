@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Player } from "@remotion/player";
 
 import { MainComposition } from "@/remotion/MainComposition";
@@ -48,9 +49,19 @@ export function VariantCardGrid({
   onCopyScript,
   onRender,
 }: VariantCardGridProps) {
+  const [activeVariantId, setActiveVariantId] = useState<string | null>(null);
+
   if (cards.length === 0) {
     return null;
   }
+
+  const readyIds = new Set(
+    cards.filter((c) => c.preview.kind === "ready").map((c) => c.variant.id),
+  );
+  const effectiveActiveId =
+    activeVariantId !== null && readyIds.has(activeVariantId)
+      ? activeVariantId
+      : (cards.find((c) => c.preview.kind === "ready")?.variant.id ?? null);
 
   return (
     <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5">
@@ -105,6 +116,51 @@ export function VariantCardGrid({
                 spellCheck={false}
               />
 
+              {(card.variant.caption || card.variant.dmTemplate) && (
+                <div className="mb-4 space-y-3">
+                  {card.variant.caption && (
+                    <div>
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                          Caption
+                        </p>
+                        <button
+                          onClick={() =>
+                            onCopyScript(card.variant.caption ?? "", `${card.variant.id}-caption`)
+                          }
+                          className="rounded-lg border border-zinc-700 px-3 py-1 text-xs font-bold text-zinc-200 transition hover:border-zinc-500 hover:bg-zinc-900"
+                        >
+                          {copyValue === `${card.variant.id}-caption` ? "Copied" : "Copy caption"}
+                        </button>
+                      </div>
+                      <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-zinc-800 bg-black/30 p-3 text-xs leading-5 text-zinc-300">
+                        {card.variant.caption}
+                      </pre>
+                    </div>
+                  )}
+                  {card.variant.dmTemplate && (
+                    <div>
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-zinc-500">
+                          DM reply
+                        </p>
+                        <button
+                          onClick={() =>
+                            onCopyScript(card.variant.dmTemplate ?? "", `${card.variant.id}-dm`)
+                          }
+                          className="rounded-lg border border-zinc-700 px-3 py-1 text-xs font-bold text-zinc-200 transition hover:border-zinc-500 hover:bg-zinc-900"
+                        >
+                          {copyValue === `${card.variant.id}-dm` ? "Copied" : "Copy DM"}
+                        </button>
+                      </div>
+                      <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-zinc-800 bg-black/30 p-3 text-xs leading-5 text-zinc-300">
+                        {card.variant.dmTemplate}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {card.preview.kind === "idle" && (
                 <p className="mb-3 text-xs text-yellow-300">
                   Script changed or not generated yet. Generate preview before
@@ -117,16 +173,39 @@ export function VariantCardGrid({
                 style={{ aspectRatio: "9 / 16" }}
               >
                 {card.preview.kind === "ready" ? (
-                  <Player
-                    component={MainComposition}
-                    durationInFrames={previewFrames}
-                    fps={30}
-                    compositionWidth={1080}
-                    compositionHeight={1920}
-                    inputProps={card.preview.props}
-                    controls
-                    style={{ width: "100%", height: "100%" }}
-                  />
+                  effectiveActiveId === card.variant.id ? (
+                    <Player
+                      component={MainComposition}
+                      durationInFrames={previewFrames}
+                      fps={30}
+                      compositionWidth={1080}
+                      compositionHeight={1920}
+                      inputProps={card.preview.props}
+                      controls
+                      numberOfSharedAudioTags={20}
+                      style={{ width: "100%", height: "100%" }}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setActiveVariantId(card.variant.id)}
+                      className="flex h-full w-full items-center justify-center gap-2 bg-zinc-950 text-zinc-500 transition hover:text-zinc-300"
+                    >
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                        className="h-8 w-8 shrink-0"
+                      >
+                        <path
+                          fillRule="evenodd"
+                          d="M4.5 5.653c0-1.427 1.529-2.33 2.779-1.643l11.54 6.347c1.295.712 1.295 2.573 0 3.286L7.28 19.99c-1.25.687-2.779-.217-2.779-1.643V5.653Z"
+                          clipRule="evenodd"
+                        />
+                      </svg>
+                      <span className="text-sm">Load preview</span>
+                    </button>
+                  )
                 ) : card.preview.kind === "loading" ? (
                   <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center text-sm text-zinc-500">
                     <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800">
@@ -150,7 +229,10 @@ export function VariantCardGrid({
 
               <div className="mt-4 flex flex-wrap gap-3">
                 <button
-                  onClick={() => onGeneratePreview(card.variant, index)}
+                  onClick={() => {
+                    setActiveVariantId(card.variant.id);
+                    onGeneratePreview(card.variant, index);
+                  }}
                   disabled={
                     card.preview.kind === "loading" ||
                     card.render.kind === "queued" ||

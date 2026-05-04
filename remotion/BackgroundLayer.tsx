@@ -34,7 +34,7 @@ export const BackgroundLayer: React.FC<{
         src={staticFile("assets/background.mp4")}
         muted
         loop
-        delayRenderTimeoutInMilliseconds={120000}
+        delayRenderTimeoutInMilliseconds={180000}
         delayRenderRetries={2}
         style={mediaStyle}
       />
@@ -45,7 +45,9 @@ export const BackgroundLayer: React.FC<{
     return fallback;
   }
 
-  const remoteSrc = getBackgroundPublicUrl(background.path);
+  const remoteSrc = background.path.startsWith("/generated/")
+    ? staticFile(background.path.replace(/^\/+/, ""))
+    : getBackgroundPublicUrl(background.path);
 
   if (!remoteSrc) {
     return fallback;
@@ -57,7 +59,7 @@ export const BackgroundLayer: React.FC<{
         src={remoteSrc}
         startFrom={Math.round(background.startSec * fps)}
         muted
-        delayRenderTimeoutInMilliseconds={120000}
+        delayRenderTimeoutInMilliseconds={180000}
         delayRenderRetries={2}
         style={mediaStyle}
       />

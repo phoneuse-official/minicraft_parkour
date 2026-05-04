@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { execFile } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -8,16 +8,19 @@ import { getCompanyConfig } from "@/config/brand";
 import { getCharacter } from "@/config/characters";
 import { INTER_SEGMENT_PAUSE_SEC, resolveSegmentDurationSec } from "@/lib/audioTiming";
 import { resolveBrollForSegment } from "@/lib/broll";
-import { synthesizeSpeech } from "@/lib/elevenlabs";
+import { synthesizeSpeechDetailed } from "@/lib/elevenlabs";
 import {
-  GENERATED_DIR,
+  GENERATED_AUDIO_DIR,
+  ensureGeneratedDirs,
   generatedAssetUrl,
   getGeneratedPropsPath,
+  writeGeneratedJsonAtomically,
 } from "@/lib/generatedPaths";
 import { updateHistorySelection } from "@/lib/history";
 import { planSegments } from "@/lib/planner";
 import { normalizeForMatch, parseScript, ScriptParseError } from "@/lib/parseScript";
 import { toFrameSegments } from "@/lib/toFrameSegments";
+import { alignCaptionWordsToTimings, prepareTtsText } from "@/lib/ttsText";
 import {
   isSelectedBackgroundVideo,
   type GenerateResponse,
@@ -67,44 +70,6 @@ async function readExistingBackground(
   } catch {
     return null;
   }
-}
-
-function stripJunkTokens(text: string): string {
-  return text
-    .replace(/\bvertical\s*\|\s*(peter|stewie)\b/gi, "")
-    .replace(/\b(peter|stewie)\s*\|\s*vertical\b/gi, "")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-}
-
-function normalizeSpokenNumbers(text: string): string {
-  return text
-    .replace(/\$\s*(\d+)k\b/gi, "$1 thousand dollars")
-    .replace(/\$\s*(\d+)m\b/gi, "$1 million dollars")
-    .replace(/\b(\d+)k\b/gi, "$1 thousand")
-    .replace(/\b(\d+)m\b/gi, "$1 million")
-    .replace(/\bL\s*(\d+)\b/g, "level $1")
-    .replace(/\b(\d+)%\b/g, "$1 percent")
-    .trim();
-}
-
-function prepareSpokenText(text: string): string {
-  return normalizeSpokenNumbers(stripJunkTokens(text));
-}
-
-function alignScriptWords(
-  scriptText: string,
-  whisperWords: Array<{ text: string; start: number; end: number }>,
-): Array<{ text: string; start: number; end: number }> {
-  const scriptTokens = scriptText.split(/\s+/).filter(Boolean);
-  if (scriptTokens.length === whisperWords.length) {
-    return whisperWords.map((word, index) => ({
-      text: scriptTokens[index],
-      start: word.start,
-      end: word.end,
-    }));
-  }
-  return whisperWords.map((word) => ({ ...word }));
 }
 
 function resolveHighlightIndices(
@@ -203,24 +168,28 @@ export async function PATCH(req: Request) {
     throw error;
   }
 
-  await mkdir(GENERATED_DIR, { recursive: true });
+  await ensureGeneratedDirs();
   const planned = await planSegments(parsed, company);
   const rendered: RenderedSegment[] = [];
   const usedBrollUrls = new Set<string>();
 
   for (let index = 0; index < planned.length; index++) {
     const segment = planned[index];
-    const spokenText = prepareSpokenText(segment.text);
+    const preparedText = prepareTtsText(segment.text);
     const character = getCharacter(segment.speaker);
     if (!character) {
       throw new Error(`Unknown speaker "${segment.speaker}" slipped past planning.`);
     }
 
-    const mp3 = await synthesizeSpeech({ text: spokenText, voice: character.voice });
+    const speech = await synthesizeSpeechDetailed({
+      text: preparedText.spokenText,
+      voice: character.voice,
+    });
+    const mp3 = speech.audio;
     const fileName = `seg-${scopedVariantId}-${String(index).padStart(3, "0")}.mp3`;
-    const filePath = path.join(GENERATED_DIR, fileName);
+    const filePath = path.join(GENERATED_AUDIO_DIR, fileName);
     await writeFile(filePath, mp3);
-    const audioUrl = generatedAssetUrl(fileName);
+    const audioUrl = generatedAssetUrl("audio", fileName);
 
     if (!validateMp3Bytes(mp3)) {
       console.warn(`[generate/segment] TTS returned invalid audio for segment ${index + 1} (${mp3.length}B), skipping segment.`);
@@ -232,8 +201,12 @@ export async function PATCH(req: Request) {
       console.warn(`[generate/segment] ffprobe unavailable for ${fileName}, falling back to Whisper-estimated duration`);
     }
 
-    const rawWords = await transcribeWords(mp3);
-    const alignedWords = alignScriptWords(spokenText, rawWords);
+    const timedWords = speech.words ?? await transcribeWords(mp3);
+    const alignedWords = alignCaptionWordsToTimings(
+      preparedText.captionText,
+      timedWords,
+      preparedText.tokenMap,
+    );
     const highlightIndices = resolveHighlightIndices(alignedWords, segment.highlightPhrases);
     const words = alignedWords.map((word, wordIndex) => ({
       ...word,
@@ -258,7 +231,7 @@ export async function PATCH(req: Request) {
     rendered.push({
       id: segment.id,
       lineNumber: segment.lineNumber,
-      text: spokenText,
+      text: preparedText.captionText,
       speaker: segment.speaker,
       speakerSource: segment.speakerSource,
       highlightPhrases: segment.highlightPhrases,
@@ -277,10 +250,7 @@ export async function PATCH(req: Request) {
     background: existingBackground,
     segments: rendered,
   };
-  await writeFile(
-    propsPath,
-    JSON.stringify(toFrameSegments(response), null, 2),
-  );
+  await writeGeneratedJsonAtomically(propsPath, toFrameSegments(response));
   await updateHistorySelection({
     companyId: company.id,
     sourceUrl: body.sourceUrl ?? null,

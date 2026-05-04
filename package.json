@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "x": "tsx",
+    "auto:produce": "tsx scripts/auto-produce.ts",
     "probe:backgrounds": "node scripts/probe-backgrounds.mjs",
     "studio": "remotion studio remotion/index.ts",
     "render": "remotion render remotion/index.ts Main out.mp4"
@@ -18,6 +19,7 @@
     "@remotion/gif": "^4.0.447",
     "@remotion/player": "^4.0.447",
     "@remotion/renderer": "^4.0.447",
+    "googleapis": "^171.4.0",
     "next": "16.2.3",
     "react": "19.2.4",
     "react-dom": "19.2.4",

@@ -17,6 +17,22 @@ type PlannerSegment = {
   speaker: string;
   highlightPhrases: string[];
   brollEnabled: boolean;
+  brollVisualType:
+    | "company_visual"
+    | "person_visual"
+    | "data_visual"
+    | "source_receipt"
+    | "reaction_meme"
+    | "playbook_visual"
+    | "proof"
+    | "screenshot"
+    | "reaction"
+    | "chart"
+    | "data_card"
+    | "proof_card"
+    | "playbook_card"
+    | "generated"
+    | "none";
   brollSearchQuery: string;
   brollReactionQuery: string;
   brollGenerationPrompt: string;
@@ -55,6 +71,7 @@ function buildFallbackPlan(segments: InputSegment[]): PlannedSegment[] {
       brollPlan: segment.manualBroll
         ? {
             decisionSource: "manual",
+            visualType: "screenshot",
             searchQuery: "",
             reactionQuery: "",
             generationPrompt: "",
@@ -140,6 +157,90 @@ function clampConfidence(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
+function sanitizeVisualType(value: string | undefined): PlannedBroll["visualType"] {
+  if (
+    value === "company_visual" ||
+    value === "person_visual" ||
+    value === "data_visual" ||
+    value === "source_receipt" ||
+    value === "reaction_meme" ||
+    value === "playbook_visual" ||
+    value === "proof" ||
+    value === "screenshot" ||
+    value === "reaction" ||
+    value === "chart" ||
+    value === "data_card" ||
+    value === "proof_card" ||
+    value === "playbook_card" ||
+    value === "generated" ||
+    value === "none"
+  ) {
+    return value;
+  }
+  return "none";
+}
+
+function applyBrollBudget(segments: PlannedSegment[]): PlannedSegment[] {
+  const targetAutoBroll = Math.max(5, Math.min(10, Math.ceil(segments.length / 2.4)));
+  const maxAutoBroll = Math.max(targetAutoBroll, Math.min(12, Math.ceil(segments.length / 2)));
+  const manualCount = segments.filter((segment) => segment.manualBroll).length;
+  const targetInferredBroll = Math.max(0, targetAutoBroll - manualCount);
+  const scored = segments
+    .map((segment, index) => ({ segment, index }))
+    .filter(({ segment }) => segment.brollPlan && segment.brollPlan.decisionSource !== "manual")
+    .map((item) => {
+      const priority: Record<PlannedBroll["visualType"], number> = {
+        company_visual: 5.5,
+        person_visual: 5.25,
+        data_visual: 5.5,
+        source_receipt: 5,
+        reaction_meme: 4.75,
+        playbook_visual: 4.75,
+        proof: 5,
+        screenshot: 5,
+        chart: 4,
+        data_card: 4.5,
+        proof_card: 2,
+        playbook_card: 4,
+        reaction: 3,
+        generated: 1,
+        none: 0,
+      };
+      return {
+        ...item,
+        score:
+          (item.segment.brollPlan?.confidence ?? 0) +
+          (priority[item.segment.brollPlan?.visualType ?? "none"] ?? 0),
+      };
+    });
+
+  const keep = new Set<number>();
+  const bucketCount = Math.max(1, Math.min(targetInferredBroll, scored.length));
+  for (let bucket = 0; bucket < bucketCount; bucket++) {
+    const start = Math.floor((bucket * segments.length) / bucketCount);
+    const end = Math.max(start + 1, Math.floor(((bucket + 1) * segments.length) / bucketCount));
+    const winner = scored
+      .filter((item) => item.index >= start && item.index < end && !keep.has(item.index))
+      .sort((left, right) => right.score - left.score)[0];
+    if (winner) {
+      keep.add(winner.index);
+    }
+  }
+
+  for (const item of [...scored].sort((left, right) => right.score - left.score)) {
+    if (keep.size >= maxAutoBroll || keep.size >= targetInferredBroll) {
+      break;
+    }
+    keep.add(item.index);
+  }
+
+  return segments.map((segment, index) =>
+    segment.brollPlan?.decisionSource === "inferred" && !keep.has(index)
+      ? { ...segment, brollPlan: null }
+      : segment,
+  );
+}
+
 export async function planSegments(
   segments: InputSegment[],
   company?: CompanyConfig,
@@ -161,12 +262,25 @@ export async function planSegments(
     "- If manualSpeaker is present, keep that speaker exactly.",
     "- If manualHighlightPhrases is non-empty, keep only those exact phrases and do not invent new ones.",
     "- If manualBroll is present, treat B-roll as enabled and focus on the best anchor phrase for timing.",
-    "- Be aggressive with B-roll. The analyzed @interviewpeter reels use B-roll on more than half of sampled frames.",
-    "- Enable B-roll for named tools, websites, GitHub repos, resources, stats, lists, job titles, interview panic, strong reactions, and punchlines.",
-    "- Only skip B-roll for pure filler lines with no concrete visual or emotional reaction.",
+    "- B-roll should feel like imagination fuel, not a compliance board. Quality5 should be visually alive, funny, and meme-native.",
+    "- Across a 90-second script, plan B-roll roughly every 2-3 dialogue lines. A 15-19 line script should usually have 7-9 meaningful B-roll beats.",
+    "- Spread B-roll across the whole script. Do not put most visuals in the first third. The middle and final third also need visual beats.",
+    "- Enable B-roll only for concrete visual anchors: real companies, real people, websites, GitHub repos, stats, salary numbers, headcount deltas, source receipts, playbook steps, or strong Peter reaction beats.",
+    "- Skip B-roll for abstract emotional phrases, vague punchlines, filler, transition words, and weak lines like 'Picture it, 2026' or 'It is 2026'. These must be none.",
+    "- brollVisualType must be one of: company_visual, person_visual, data_visual, source_receipt, reaction_meme, playbook_visual, generated, none.",
+    "- Use company_visual when the line names a real company. The search query must include the company plus the concrete context, e.g. 'Microsoft layoffs news', 'NVIDIA new grad salary posting', 'Atlassian AI layoffs'.",
+    "- Use person_visual when the line names a real person. The search query must include the real person and company/topic, e.g. 'Sam Altman OpenAI interview'. If search fails, generated metaphor/caricature energy is acceptable; avoid photorealistic fake portraits.",
+    "- Use data_visual for clean numeric contradictions, salary/ranking/headcount/pay deltas, or two-number comparisons. The search query should include the key number and subject.",
+    "- Use source_receipt only when the line points to a real article, post, filing, job posting, GitHub repo, or website. Never use it for generic dialogue or weak sentences.",
+    "- Use reaction_meme for Peter shock/confusion/panic/diabolical/money/rejection lines. Use a 2-4 word meme query. If no GIF exists, a cursed/generated reaction visual is acceptable.",
+    "- Use playbook_visual for step-by-step mechanisms such as Step 1, Step 2, Step 3, rules, funnels, or process breakdowns.",
+    "- Do not use proof_card as a generic fallback. A card with random words is worse than no B-roll.",
+    "- Use generated prompts freely for absurd metaphor visuals: goofy office chaos, exploding spreadsheet, hiring committee maze, money tornado, resume in a blender, LeetCode arcade, recruiter ghost, etc.",
+    "- Generated visuals should be bright TikTok meme energy, not doom/horror. Avoid hellscapes, gore, demonic imagery, nightmare faces, and red/orange dominated palettes.",
+    "- Do not generate fake product UI, pricing pages, login pages, checkout screens, or offer graphics. InterviewCoder fake pricing remains forbidden.",
     "- highlightPhrases must be short phrases copied from the line text, not summaries.",
     "- brollAnchorPhrase must be a short phrase from the line text. Use an empty string if no specific anchor is appropriate.",
-    "- brollSearchQuery should be concise and visual, suitable for an image search engine.",
+    "- brollSearchQuery should be concise and visual, suitable for an image search engine. It must name the company/person/data topic when present.",
     "- Prefer screenshot_app or screenshot_text style search queries for concrete sites, repos, roadmaps, certifications, tool lists, and proof.",
     "- Prefer chart/data queries for growth, rankings, salary, market size, or percentages.",
     "- Prefer meme/reaction queries for panic, confusion, rejection, disbelief, unemployment, or punchlines.",
@@ -174,7 +288,9 @@ export async function planSegments(
     "- Good brollReactionQuery examples: 'mind blown reaction', 'counting money celebration', 'shocked face meme', 'confused math lady', 'mic drop'.",
     "- Bad brollReactionQuery examples: 'salary comparison chart', 'enterprise SaaS office', 'pay cut concept'.",
     "- brollReactionQuery should be 2-4 words maximum, focused on reaction, emotion, or meme language.",
-    "- brollGenerationPrompt should describe a clean still image with no text overlay, no watermark, and a simple readable subject.",
+    "- brollGenerationPrompt should be vivid when search/GIF might be weak. Make it funny, concrete, and visual. Avoid plain stock-photo wording.",
+    "- Never generate product screenshots, pricing pages, login pages, app UI, checkout screens, website mocks, logos, or branded offer graphics.",
+    "- For brand/product/pricing/website lines, leave brollGenerationPrompt empty. Use search/manual assets only.",
     "- Prefer alternating speakers across loose dialogue when it feels natural.",
     company
       ? `Active company: ${company.name}. Engagement strategy: ${company.engagementStrategy.join(" ")}`
@@ -233,6 +349,19 @@ export async function planSegments(
                   maxItems: 2,
                 },
                 brollEnabled: { type: "boolean" },
+                brollVisualType: {
+                  type: "string",
+                enum: [
+                  "company_visual",
+                  "person_visual",
+                  "data_visual",
+                  "source_receipt",
+                  "reaction_meme",
+                  "playbook_visual",
+                  "generated",
+                  "none",
+                ],
+                },
                 brollSearchQuery: { type: "string" },
                 brollReactionQuery: { type: "string" },
                 brollGenerationPrompt: { type: "string" },
@@ -245,6 +374,7 @@ export async function planSegments(
                 "speaker",
                 "highlightPhrases",
                 "brollEnabled",
+                "brollVisualType",
                 "brollSearchQuery",
                 "brollReactionQuery",
                 "brollGenerationPrompt",
@@ -261,7 +391,7 @@ export async function planSegments(
 
     const planById = new Map(plan.segments.map((segment) => [segment.id, segment]));
 
-    return segments.map((segment, index) => {
+    const plannedSegments = segments.map((segment, index) => {
       const planned = planById.get(segment.id);
       const fallbackSpeaker =
         segment.manualSpeaker ??
@@ -287,6 +417,7 @@ export async function planSegments(
       if (segment.manualBroll) {
         brollPlan = {
           decisionSource: "manual",
+          visualType: "screenshot",
           searchQuery: "",
           reactionQuery: "",
           generationPrompt: "",
@@ -299,15 +430,19 @@ export async function planSegments(
         };
       } else if (
         planned?.brollEnabled &&
-        clampConfidence(planned.brollConfidence) >= 0.1
+        sanitizeVisualType(planned.brollVisualType) !== "none" &&
+        clampConfidence(planned.brollConfidence) >= 0.45
       ) {
+        const visualType = sanitizeVisualType(planned.brollVisualType);
         brollPlan = {
           decisionSource: "inferred",
-          searchQuery: planned.brollSearchQuery.trim() || segment.text,
+          visualType,
+          searchQuery: planned.brollSearchQuery.trim(),
           reactionQuery: planned.brollReactionQuery.trim(),
           generationPrompt:
-            planned.brollGenerationPrompt.trim() ||
-            `Create a clean still image of: ${segment.text}`,
+            visualType === "generated"
+              ? planned.brollGenerationPrompt.trim()
+              : "",
           anchorPhrase: sanitizeAnchorPhrase(planned.brollAnchorPhrase, segment.text),
           confidence: clampConfidence(planned.brollConfidence),
           visualReason: planned.brollReason.trim() || "Model-selected B-roll.",
@@ -327,6 +462,7 @@ export async function planSegments(
         brollPlan,
       };
     });
+    return applyBrollBudget(plannedSegments);
   } catch (error) {
     console.warn(
       "[planner] Falling back to heuristic planning:",

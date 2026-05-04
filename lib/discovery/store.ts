@@ -35,6 +35,10 @@ import type {
   ProviderSeenState,
   QueueEntry,
   QueueStatus,
+  RenderedDriveMetadata,
+  RenderedPublishMetadata,
+  RenderedQualityMetadata,
+  RenderedScriptMetadata,
   VideoPerformance,
 } from "./types";
 
@@ -222,7 +226,7 @@ export function defaultScores(): CandidateScores {
 export function expireQueueEntries(entries: QueueEntry[], freshnessHours: number): QueueEntry[] {
   const now = Date.now();
   const freshnessMs = freshnessHours * 60 * 60 * 1000;
-  const historyMs = 7 * 24 * 60 * 60 * 1000;
+  const historyMs = 30 * 24 * 60 * 60 * 1000;
 
   return entries.flatMap((entry) => {
     const updatedAt = new Date(entry.updatedAt).getTime();
@@ -243,7 +247,7 @@ export function expireQueueEntries(entries: QueueEntry[], freshnessHours: number
           ageMs <= historyMs),
     );
     const keepActive = Object.values(next.statusByCompany).some(
-      (status) => status !== "expired" && status !== "rejected",
+      (status) => status === "new" || status === "generated" || status === "published",
     );
 
     return keepForHistory || keepActive ? [next] : [];
@@ -310,6 +314,14 @@ export async function markDecision(params: {
   variantIds?: string[];
   renderedVariantId?: string;
   renderedFilePath?: string;
+  renderedMetadata?: {
+    title?: string;
+    caption?: string;
+    dmTemplate?: string;
+  } & RenderedDriveMetadata &
+    RenderedPublishMetadata &
+    RenderedQualityMetadata &
+    RenderedScriptMetadata;
 }) {
   const entries = await readQueue();
   const entry = entries.find((item) => item.candidate.id === params.candidateId);
@@ -336,7 +348,59 @@ export async function markDecision(params: {
         [params.renderedVariantId]: params.renderedFilePath,
       },
     };
+    entry.renderedMetadata = {
+      ...(entry.renderedMetadata ?? {}),
+      [params.companyId]: {
+        ...(entry.renderedMetadata?.[params.companyId] ?? {}),
+        [params.renderedVariantId]: {
+          ...(entry.renderedMetadata?.[params.companyId]?.[params.renderedVariantId] ?? {}),
+          ...params.renderedMetadata,
+          renderedAt: new Date().toISOString(),
+        },
+      },
+    };
   }
+
+  await writeQueueAtomic(entries);
+}
+
+export async function updateRenderedDriveMetadata(params: {
+  candidateId?: string;
+  companyId: CompanyId;
+  renderedVariantId: string;
+  driveMetadata: RenderedDriveMetadata;
+}) {
+  const entries = await readQueue();
+  const entry = entries.find((item) => {
+    if (params.candidateId) {
+      return item.candidate.id === params.candidateId;
+    }
+    return Boolean(
+      item.renderedFiles?.[params.companyId]?.[params.renderedVariantId] ||
+        item.renderedMetadata?.[params.companyId]?.[params.renderedVariantId],
+    );
+  });
+
+  if (!entry) {
+    throw new Error(`Rendered variant ${params.renderedVariantId} was not found.`);
+  }
+
+  const existing = entry.renderedMetadata?.[params.companyId]?.[params.renderedVariantId];
+  if (!existing) {
+    throw new Error(`Rendered metadata for ${params.renderedVariantId} was not found.`);
+  }
+
+  entry.renderedMetadata = {
+    ...(entry.renderedMetadata ?? {}),
+    [params.companyId]: {
+      ...(entry.renderedMetadata?.[params.companyId] ?? {}),
+      [params.renderedVariantId]: {
+        ...existing,
+        ...params.driveMetadata,
+      },
+    },
+  };
+  entry.updatedAt = new Date().toISOString();
 
   await writeQueueAtomic(entries);
 }
@@ -344,6 +408,7 @@ export async function markDecision(params: {
 export function queueEntryToDto(entry: QueueEntry): DiscoveryQueueResponse["entries"][number] {
   const renderedVariantIds: QueueEntry["generatedVariantIds"] = {};
   const renderUrls: NonNullable<DiscoveryQueueResponse["entries"][number]["renderUrls"]> = {};
+  const renderedVideos: NonNullable<DiscoveryQueueResponse["entries"][number]["renderedVideos"]> = {};
   const candidate = {
     id: entry.candidate.id,
     platform: entry.candidate.platform,
@@ -370,6 +435,35 @@ export function queueEntryToDto(entry: QueueEntry): DiscoveryQueueResponse["entr
         `/api/render/file?companyId=${companyId}&variantId=${encodeURIComponent(variantId)}`,
       ]),
     );
+    renderedVideos[companyId] = Object.keys(files).map((variantId) => {
+      const metadata = entry.renderedMetadata?.[companyId]?.[variantId];
+      return {
+        variantId,
+        renderUrl: `/api/render/file?companyId=${companyId}&variantId=${encodeURIComponent(variantId)}`,
+        title: metadata?.title,
+        caption: metadata?.caption,
+        dmTemplate: metadata?.dmTemplate,
+        renderedAt: metadata?.renderedAt,
+        driveUploadStatus: metadata?.driveUploadStatus,
+        driveFileId: metadata?.driveFileId,
+        driveWebViewLink: metadata?.driveWebViewLink,
+        driveFolderId: metadata?.driveFolderId,
+        driveUploadedAt: metadata?.driveUploadedAt,
+        driveUploadError: metadata?.driveUploadError,
+        publishScore: metadata?.publishScore,
+        readyToPost: metadata?.readyToPost,
+        publishNotes: metadata?.publishNotes,
+        renderFps: metadata?.renderFps,
+        renderWarnings: metadata?.renderWarnings,
+        keyword: metadata?.keyword,
+        scriptScore: metadata?.scriptScore,
+        scriptIssues: metadata?.scriptIssues,
+        viralPotentialScore: metadata?.viralPotentialScore,
+        viralCandidate: metadata?.viralCandidate,
+        visualBeats: metadata?.visualBeats,
+        captionCoverage: metadata?.captionCoverage,
+      };
+    });
   }
 
   return {
@@ -383,6 +477,7 @@ export function queueEntryToDto(entry: QueueEntry): DiscoveryQueueResponse["entr
     candidate,
     renderedVariantIds,
     renderUrls,
+    renderedVideos,
   };
 }
 

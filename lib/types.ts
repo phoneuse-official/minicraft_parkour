@@ -61,6 +61,22 @@ export type InputSegment = {
 
 export type PlannedBroll = {
   decisionSource: "manual" | "inferred";
+  visualType:
+    | "company_visual"
+    | "person_visual"
+    | "data_visual"
+    | "source_receipt"
+    | "reaction_meme"
+    | "playbook_visual"
+    | "proof"
+    | "screenshot"
+    | "reaction"
+    | "chart"
+    | "data_card"
+    | "proof_card"
+    | "playbook_card"
+    | "generated"
+    | "none";
   searchQuery: string;
   reactionQuery: string;
   generationPrompt: string;
@@ -121,6 +137,36 @@ export type GenerateResponse = {
   companyAssetFolder: string;
   background: SelectedBackgroundVideo | null;
   segments: RenderedSegment[];
+  qualityReport?: {
+    brollSkipped: Array<{
+      lineNumber: number;
+      reason: string;
+    }>;
+    ttsNormalizations: Array<{
+      lineNumber: number;
+      changes: string[];
+    }>;
+    captionWarnings: Array<{
+      lineNumber: number;
+      warning: string;
+    }>;
+    captionCoverage?: {
+      coveragePercent: number;
+      gapFrames: number;
+      emptyCaptionSegments: number;
+    };
+    visualBeats?: {
+      planned: number;
+      resolved: number;
+      fallbackCards: number;
+      meaningfulVisualBeats?: number;
+      genericCardCount?: number;
+      entityVisualCount?: number;
+      dataVisualCount?: number;
+      reactionVisualCount?: number;
+      brollQualityScore?: number;
+    };
+  };
 };
 
 export type FrameWord = {
@@ -136,6 +182,12 @@ export type FrameCaptionGroup = {
   startFrame: number;
   endFrame: number;
   words: FrameWord[];
+  layout: {
+    fontSize: number;
+    lines: string[];
+    tooDense?: boolean;
+    yPercent?: number;
+  };
 };
 
 export type FrameBroll = Omit<RenderedBroll, "start" | "end"> & {
@@ -170,7 +222,7 @@ export type LinkedinExtractRequest = {
   url: string;
 };
 
-export type SocialSourcePlatform = "linkedin" | "x" | "reddit" | "github";
+export type SocialSourcePlatform = "linkedin" | "x" | "reddit" | "github" | "web";
 
 export type LinkedinMediaItem = {
   type: string;
@@ -196,8 +248,45 @@ export type LinkedinPost = {
 
 export type SocialSourcePost = LinkedinPost;
 
+export type SourceQualityGrade = "A" | "B" | "C" | "REJECT";
+export type SourceVerificationLevel = "verified" | "weakVerified" | "rejected";
+export type SourceContentType = "news" | "evergreen_advice" | "personal_story" | "brand_review";
+
+export type SourceQualityResult = {
+  grade: SourceQualityGrade;
+  verificationLevel: SourceVerificationLevel;
+  sourceType: SourceContentType;
+  issues: string[];
+  warnings: string[];
+  hardFacts: {
+    numbers: string[];
+    namedEntities: string[];
+    timeAnchors: string[];
+    sourceUrls: string[];
+  };
+};
+
 export type LinkedinExtractResponse = {
   post: LinkedinPost;
+};
+
+export type ScriptQualityV2Report = {
+  ok: boolean;
+  score: number;
+  readyToRender: boolean;
+  hookScore: number;
+  sourceGroundingScore: number;
+  voiceScore: number;
+  punchlineScore: number;
+  tierFitScore: number;
+  captionScore: number;
+  dmScore: number;
+  keywordScore: number;
+  pacingScore?: number;
+  viralPotentialScore?: number;
+  viralCandidate?: boolean;
+  issues: string[];
+  notes: string;
 };
 
 export type ViralScriptVariant = {
@@ -207,11 +296,19 @@ export type ViralScriptVariant = {
   hook: string;
   script: string;
   caption: string;
+  dmTemplate?: string;
   cta: string;
   visualBeats: string[];
   score: number;
   naturalnessScore?: number;
   naturalnessReason?: string;
+  keyword?: string;
+  placementTier?: "A" | "B" | "C" | "D";
+  scriptQualityReport?: ScriptQualityV2Report;
+  readyToRender?: boolean;
+  viralPotentialScore?: number;
+  viralCandidate?: boolean;
+  rejectReason?: string;
 };
 
 export type ViralRewriteRequest = {
@@ -238,14 +335,17 @@ export type ViralRewriteAcceptedResponse = {
   variants: ViralScriptVariant[];
   bridgePlan?: BridgePlan;
   bridgeWarning?: string;
+  sourceQuality?: SourceQualityResult;
 };
 
 export type ViralRewriteRejectedResponse = {
   kind: "rejected";
   companyId: CompanyId;
   originalPost: SocialSourcePost;
-  reason: "forced-bridge";
-  bridgePlan: BridgePlan;
+  reason: "forced-bridge" | "source-quality";
+  bridgePlan?: BridgePlan;
+  sourceQuality?: SourceQualityResult;
+  scriptQualitySummary?: string;
 };
 
 export type ViralRewriteResponse =

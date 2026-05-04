@@ -217,7 +217,10 @@ export default function Home() {
       if (rewrite.kind === "rejected") {
         setRewriteState({
           kind: "error",
-          message: rewrite.bridgePlan.judgeReasoning,
+          message:
+            rewrite.bridgePlan?.judgeReasoning ??
+            rewrite.sourceQuality?.issues.join("; ") ??
+            rewrite.reason,
         });
         return;
       }
@@ -420,7 +423,10 @@ export default function Home() {
       if (rewrite.kind === "rejected") {
         setRewriteState({
           kind: "error",
-          message: rewrite.bridgePlan.judgeReasoning,
+          message:
+            rewrite.bridgePlan?.judgeReasoning ??
+            rewrite.sourceQuality?.issues.join("; ") ??
+            rewrite.reason,
         });
         return;
       }
@@ -1447,7 +1453,7 @@ export default function Home() {
                 compositionHeight={1920}
                 inputProps={state.props}
                 controls
-                numberOfSharedAudioTags={10}
+                numberOfSharedAudioTags={20}
                 style={{ width: "100%", height: "100%" }}
               />
             ) : (

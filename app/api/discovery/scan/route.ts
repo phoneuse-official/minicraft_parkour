@@ -15,13 +15,13 @@ function parseProviders(value: unknown): DiscoveryPlatform[] | undefined {
     .split(",")
     .map((item) => item.trim())
     .filter((item): item is DiscoveryPlatform =>
-      item === "reddit" || item === "x" || item === "linkedin",
+      item === "web" || item === "reddit" || item === "x" || item === "linkedin",
     );
   return providers.length > 0 ? providers : undefined;
 }
 
 export async function POST(req: Request) {
-  let body: { providers?: unknown; dryRun?: unknown } = {};
+  let body: { providers?: unknown; dryRun?: unknown; resetQueue?: unknown } = {};
   try {
     body = (await req.json()) as typeof body;
   } catch {
@@ -31,6 +31,7 @@ export async function POST(req: Request) {
     const summary = await runDiscoveryScan({
       providers: parseProviders(body.providers),
       dryRun: body.dryRun === true,
+      resetQueue: body.resetQueue === true,
     });
     return NextResponse.json(summary);
   } catch (error) {

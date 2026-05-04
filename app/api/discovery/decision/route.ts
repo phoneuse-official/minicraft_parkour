@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { getCompanyConfig } from "@/config/brand";
 import { fileExists, markDecision, withDiscoveryLock } from "@/lib/discovery/store";
 import { getGeneratedRenderPath } from "@/lib/generatedPaths";
+import { registerRenderedKeyword } from "@/lib/keywordRegistry";
 import { isSafeVariantId } from "@/lib/variant";
 import type { QueueStatus } from "@/lib/discovery/types";
 
@@ -27,6 +28,27 @@ export async function PATCH(req: Request) {
     reason?: unknown;
     variantIds?: unknown;
     renderedVariantId?: unknown;
+    renderedTitle?: unknown;
+    renderedCaption?: unknown;
+    renderedDmTemplate?: unknown;
+    driveUploadStatus?: unknown;
+    driveFileId?: unknown;
+    driveWebViewLink?: unknown;
+    driveFolderId?: unknown;
+    driveUploadedAt?: unknown;
+    driveUploadError?: unknown;
+    publishScore?: unknown;
+    readyToPost?: unknown;
+    publishNotes?: unknown;
+    renderFps?: unknown;
+    renderWarnings?: unknown;
+    keyword?: unknown;
+    scriptScore?: unknown;
+    scriptIssues?: unknown;
+    viralPotentialScore?: unknown;
+    viralCandidate?: unknown;
+    visualBeats?: unknown;
+    captionCoverage?: unknown;
   };
   try {
     body = (await req.json()) as typeof body;
@@ -80,8 +102,142 @@ export async function PATCH(req: Request) {
         variantIds,
         renderedVariantId,
         renderedFilePath,
+        renderedMetadata:
+          renderedVariantId
+            ? {
+                title: typeof body.renderedTitle === "string" ? body.renderedTitle : undefined,
+                caption: typeof body.renderedCaption === "string" ? body.renderedCaption : undefined,
+                dmTemplate:
+                  typeof body.renderedDmTemplate === "string"
+                    ? body.renderedDmTemplate
+                    : undefined,
+                driveUploadStatus:
+                  body.driveUploadStatus === "disabled" ||
+                  body.driveUploadStatus === "uploaded" ||
+                  body.driveUploadStatus === "failed"
+                    ? body.driveUploadStatus
+                    : undefined,
+                driveFileId:
+                  typeof body.driveFileId === "string" ? body.driveFileId : undefined,
+                driveWebViewLink:
+                  typeof body.driveWebViewLink === "string"
+                    ? body.driveWebViewLink
+                    : undefined,
+                driveFolderId:
+                  typeof body.driveFolderId === "string" ? body.driveFolderId : undefined,
+                driveUploadedAt:
+                  typeof body.driveUploadedAt === "string"
+                    ? body.driveUploadedAt
+                    : undefined,
+                driveUploadError:
+                  typeof body.driveUploadError === "string"
+                    ? body.driveUploadError
+                    : undefined,
+                publishScore:
+                  typeof body.publishScore === "number" ? body.publishScore : undefined,
+                readyToPost:
+                  typeof body.readyToPost === "boolean" ? body.readyToPost : undefined,
+                publishNotes:
+                  Array.isArray(body.publishNotes)
+                    ? body.publishNotes.filter(
+                        (note): note is string => typeof note === "string",
+                      )
+                    : undefined,
+                renderFps:
+                  typeof body.renderFps === "number" || body.renderFps === null
+                    ? body.renderFps
+                    : undefined,
+                renderWarnings:
+                  Array.isArray(body.renderWarnings)
+                    ? body.renderWarnings
+                        .filter(
+                          (warning): warning is { code: string; message: string } =>
+                            typeof warning?.code === "string" &&
+                            typeof warning?.message === "string",
+                        )
+                        .map((warning) => ({
+                          code: warning.code,
+                          message: warning.message,
+                        }))
+                    : undefined,
+                keyword: typeof body.keyword === "string" ? body.keyword : undefined,
+                scriptScore:
+                  typeof body.scriptScore === "number" ? body.scriptScore : undefined,
+                scriptIssues:
+                  Array.isArray(body.scriptIssues)
+                    ? body.scriptIssues.filter(
+                        (issue): issue is string => typeof issue === "string",
+                      )
+                    : undefined,
+                viralPotentialScore:
+                  typeof body.viralPotentialScore === "number"
+                    ? body.viralPotentialScore
+                    : undefined,
+                viralCandidate:
+                  typeof body.viralCandidate === "boolean"
+                    ? body.viralCandidate
+                    : undefined,
+                visualBeats:
+                  typeof body.visualBeats === "object" &&
+                  body.visualBeats !== null &&
+                  typeof (body.visualBeats as { planned?: unknown }).planned === "number" &&
+                  typeof (body.visualBeats as { resolved?: unknown }).resolved === "number" &&
+                  typeof (body.visualBeats as { fallbackCards?: unknown }).fallbackCards === "number"
+                    ? {
+                        planned: (body.visualBeats as { planned: number }).planned,
+                        resolved: (body.visualBeats as { resolved: number }).resolved,
+                        fallbackCards: (body.visualBeats as { fallbackCards: number }).fallbackCards,
+                        meaningfulVisualBeats:
+                          typeof (body.visualBeats as { meaningfulVisualBeats?: unknown }).meaningfulVisualBeats === "number"
+                            ? (body.visualBeats as { meaningfulVisualBeats: number }).meaningfulVisualBeats
+                            : undefined,
+                        genericCardCount:
+                          typeof (body.visualBeats as { genericCardCount?: unknown }).genericCardCount === "number"
+                            ? (body.visualBeats as { genericCardCount: number }).genericCardCount
+                            : undefined,
+                        entityVisualCount:
+                          typeof (body.visualBeats as { entityVisualCount?: unknown }).entityVisualCount === "number"
+                            ? (body.visualBeats as { entityVisualCount: number }).entityVisualCount
+                            : undefined,
+                        dataVisualCount:
+                          typeof (body.visualBeats as { dataVisualCount?: unknown }).dataVisualCount === "number"
+                            ? (body.visualBeats as { dataVisualCount: number }).dataVisualCount
+                            : undefined,
+                        reactionVisualCount:
+                          typeof (body.visualBeats as { reactionVisualCount?: unknown }).reactionVisualCount === "number"
+                            ? (body.visualBeats as { reactionVisualCount: number }).reactionVisualCount
+                            : undefined,
+                        brollQualityScore:
+                          typeof (body.visualBeats as { brollQualityScore?: unknown }).brollQualityScore === "number"
+                            ? (body.visualBeats as { brollQualityScore: number }).brollQualityScore
+                            : undefined,
+                      }
+                    : undefined,
+                captionCoverage:
+                  typeof body.captionCoverage === "object" &&
+                  body.captionCoverage !== null &&
+                  typeof (body.captionCoverage as { coveragePercent?: unknown }).coveragePercent === "number" &&
+                  typeof (body.captionCoverage as { gapFrames?: unknown }).gapFrames === "number" &&
+                  typeof (body.captionCoverage as { emptyCaptionSegments?: unknown }).emptyCaptionSegments === "number"
+                    ? {
+                        coveragePercent: (body.captionCoverage as { coveragePercent: number }).coveragePercent,
+                        gapFrames: (body.captionCoverage as { gapFrames: number }).gapFrames,
+                        emptyCaptionSegments: (body.captionCoverage as { emptyCaptionSegments: number }).emptyCaptionSegments,
+                      }
+                    : undefined,
+              }
+            : undefined,
       });
     });
+    if (renderedVariantId) {
+      await registerRenderedKeyword({
+        keyword: typeof body.keyword === "string" ? body.keyword : undefined,
+        companyId: company.id,
+        variantId: renderedVariantId,
+        candidateId: body.candidateId as string,
+        readyToPost: body.readyToPost === true,
+      });
+    }
     return NextResponse.json({ ok: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

@@ -6,9 +6,21 @@ import path from "node:path";
 import { textMentionsCompany } from "@/config/brand";
 import type { CompanyConfig } from "@/config/brand";
 import type { BridgePlan } from "@/lib/discovery/types";
-import { openaiStructuredOutput } from "./openai";
+import { claudeText } from "@/lib/_node/anthropicClient";
+import {
+  buildScriptQualityV2Report,
+  evaluateScriptQuality,
+  hasHardSell,
+  loadClaudeScriptExamples,
+  selectClaudeStyleExamples,
+  type ClaudeScriptExample,
+  type ScriptQualityReport,
+} from "@/lib/scriptQuality";
+import { extractVariantKeyword, usedScriptKeywords } from "@/lib/keywordRegistry";
+import { openaiStructuredOutput, openaiText } from "./openai";
 import type {
   LinkedinPost,
+  SourceQualityResult,
   ViralRewriteAcceptedResponse,
   ViralScriptVariant,
 } from "./types";
@@ -20,6 +32,7 @@ type RewriteVariant = {
   hook: string;
   script: string;
   caption: string;
+  dmTemplate?: string;
   cta: string;
   visualBeats: string[];
   score: number;
@@ -52,6 +65,41 @@ type NaturalnessEvaluation = {
     naturalnessScore: number;
     reason: string;
   }>;
+};
+
+type ClaudeCreativePlan = {
+  sourceSummary: string;
+  emotionalAngle: string;
+  hookDirection: string;
+  keyword: string;
+  dataPoints: string[];
+  productBridge: string;
+  materialGrade?: "A" | "B" | "C" | "D";
+  placementTier?: "A" | "B" | "C" | "D";
+};
+
+type ClaudeHookPlan = {
+  hooks: Array<{
+    id: string;
+    hook: string;
+    angle: string;
+    keyword: string;
+  }>;
+};
+
+type ClaudeDraftVariant = {
+  id: string;
+  title: string;
+  angle: string;
+  hook: string;
+  script: unknown;
+  caption: string;
+  dmTemplate: string;
+  visualBeats: string[];
+};
+
+type ClaudeDraftResponse = {
+  variants: ClaudeDraftVariant[];
 };
 
 function splitScriptLines(script: string): string[] {
@@ -290,6 +338,7 @@ function sanitizeVariant(variant: RewriteVariant): ViralScriptVariant {
     hook: variant.hook.trim(),
     script: grammarCleanLines.join("\n"),
     caption: variant.caption.trim(),
+    dmTemplate: variant.dmTemplate?.trim(),
     cta: variant.cta.trim(),
     visualBeats: variant.visualBeats.map((beat) => beat.trim()).filter(Boolean),
     score: variant.score,
@@ -973,13 +1022,702 @@ function selectRelevantHookTemplates(
   return templates.slice(0, 8);
 }
 
+type ScriptTextOptions = {
+  prompt: string;
+  system: string;
+  maxTokens: number;
+  temperature: number;
+};
+
+function hasInterviewScriptProvider(company: CompanyConfig): boolean {
+  return (
+    company.id === "interviewcoder" &&
+    Boolean(process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY)
+  );
+}
+
+async function scriptText({
+  prompt,
+  system,
+  maxTokens,
+  temperature,
+}: ScriptTextOptions): Promise<string> {
+  if (process.env.ANTHROPIC_API_KEY) {
+    return claudeText({
+      prompt,
+      system,
+      maxTokens,
+      temperature,
+    });
+  }
+
+  return openaiText({
+    prompt,
+    system,
+    maxOutputTokens: maxTokens,
+    temperature,
+  });
+}
+
+function parseJsonFromText<T>(text: string): T | null {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+  const candidate = fenced?.[1] ?? text;
+  const start = candidate.indexOf("{");
+  const end = candidate.lastIndexOf("}");
+  if (start < 0 || end < start) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(candidate.slice(start, end + 1)) as T;
+  } catch {
+    return null;
+  }
+}
+
+function countScriptWords(script: string): number {
+  return script
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^(Peter|Stewie):\s*/i, ""))
+    .join(" ")
+    .split(/\s+/)
+    .filter(Boolean).length;
+}
+
+function stripBannedTtsSymbols(text: string): string {
+  return text
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/\bInterview\s+Coder\b/g, "InterviewCoder")
+    .replace(/\binterviewcoder\.(it|com|ai|io|net)\b/gi, "interviewcoder.co")
+    .replace(/[\[\]]/g, "")
+    .replace(/—/g, ".")
+    .replace(/–/g, ".")
+    .replace(/\$/g, " dollars ")
+    .replace(/%/g, " percent")
+    .replace(/&/g, " and ")
+    .replace(/@/g, " at ")
+    .replace(/[/*#]/g, " ")
+    .replace(/\b(\d{1,3}),(\d{3})\b/g, "$1$2")
+    .replace(/\b(\d+(?:\.\d+)?)\s*K\b/g, "$1 thousand")
+    .replace(/\b(\d+(?:\.\d+)?)\s*M\b/g, "$1 million")
+    .replace(/\b(\d+(?:\.\d+)?)\s*B\b/g, "$1 billion")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function normalizeClaudeScript(script: string): string {
+  const signatureCounts = new Map<string, number>();
+  const peterBroLimit = { count: 0 };
+  const repairBrokenSentenceCompounds = (value: string) =>
+    value.replace(/\b([a-zA-Z]+)\.([a-zA-Z]{2,})\b/g, (match, before: string, after: string) => {
+      if (/\.(co|com|io|ai|net|org|gov|edu|js|ts|tsx|jsx|json|css|html|py)$/i.test(match)) {
+        return match;
+      }
+      return `${before}. ${after.charAt(0).toUpperCase()}${after.slice(1)}`;
+    });
+
+  const lines = script
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line, index) => {
+      const match = /^(Peter|Stewie):\s*(.*)$/i.exec(line);
+      const speaker = match
+        ? match[1].toLowerCase() === "stewie"
+          ? "Stewie"
+          : "Peter"
+        : index % 2 === 0
+          ? "Stewie"
+          : "Peter";
+      let body = stripBannedTtsSymbols(match ? match[2] : line);
+
+      if (speaker === "Peter") {
+        body = body
+          .replace(/\b(Pay attention, fat man|How quaint|Indeed|Precisely|Try not to embarrass yourself|Spare me|Riveting|Fascinating, truly)\b/gi, "")
+          .replace(/\bfreakin'?/gi, "actually")
+          .replace(/\s{2,}/g, " ")
+          .trim();
+        body = body.replace(/\bBro\b/gi, (value) => {
+          peterBroLimit.count += 1;
+          return peterBroLimit.count <= 2 ? value : "Dude";
+        });
+      } else {
+        body = body
+          .replace(/\bBro\b/gi, "")
+          .replace(/\bDude\b/gi, "")
+          .replace(/\bFreakin'?/gi, "")
+          .replace(/\s{2,}/g, " ")
+          .trim();
+      }
+
+      for (const phrase of [
+        "Pay attention, fat man",
+        "How quaint",
+        "Indeed",
+        "Precisely",
+        "Try not to embarrass yourself",
+      ]) {
+        const regex = new RegExp(`\\b${phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "gi");
+        body = body.replace(regex, (value) => {
+          const count = signatureCounts.get(phrase) ?? 0;
+          signatureCounts.set(phrase, count + 1);
+          return count === 0 ? value : "";
+        });
+      }
+
+      body = repairBrokenSentenceCompounds(body)
+        .replace(/\s+([,.!?])/g, "$1")
+        .replace(/\s{2,}/g, " ")
+        .trim();
+      if (!/[.!?]$/.test(body)) {
+        body = `${body}.`;
+      }
+      return `${speaker}: ${body}`;
+    });
+
+  return lines.join("\n");
+}
+
+function coerceClaudeScript(value: unknown): string {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => {
+        if (typeof item === "string") {
+          return item;
+        }
+        if (item && typeof item === "object") {
+          const record = item as Record<string, unknown>;
+          const speaker = typeof record.speaker === "string" ? record.speaker : "";
+          const text =
+            typeof record.text === "string"
+              ? record.text
+              : typeof record.line === "string"
+                ? record.line
+                : typeof record.content === "string"
+                  ? record.content
+                  : "";
+          return speaker && text ? `${speaker}: ${text}` : text;
+        }
+        return "";
+      })
+      .filter(Boolean)
+      .join("\n");
+  }
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    if (typeof record.text === "string") return record.text;
+    if (typeof record.content === "string") return record.content;
+    if (typeof record.script === "string") return record.script;
+  }
+  return "";
+}
+
+function buildClaudeStyleGuide(examples: ClaudeScriptExample[]): string {
+  if (examples.length === 0) {
+    return "No user-approved Claude examples are loaded yet. Follow the production rules exactly.";
+  }
+
+  return [
+    "User-approved Claude style examples. Use rhythm and structure only, do not copy exact claims:",
+    ...examples.map((example, index) =>
+      [
+        `Example ${index + 1}: ${example.sourceTopic ?? example.id ?? "untitled"}`,
+        example.whyItWorks ? `Why it works: ${example.whyItWorks}` : "",
+        "Script:",
+        example.finalScript,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    ),
+  ].join("\n\n");
+}
+
+function buildInterviewWithPeterRules(company: CompanyConfig): string {
+  return [
+    'You are the script writer for the "Interview with Peter" series.',
+    "[SYSTEM RULES. DO NOT INCLUDE THIS SECTION IN OUTPUT]",
+    "The product being promoted is InterviewCoder from interviewcoder.co.",
+    "Brand constants never change: Product name is InterviewCoder, domain is interviewcoder.co, discount code is interviewpeter20.",
+    "The domain must never appear in the spoken video script. It may appear only in the DM template.",
+    "Official product facts to use only when naturally relevant:",
+    "- 150000+ candidates/users.",
+    "- Free download; AI features require subscription.",
+    "- Monthly Pro is 299 dollars per month.",
+    "- Lifetime Pro is 799 dollars one-time.",
+    "- 20+ undetectability features.",
+    "- Zero documented detection cases.",
+    "- Tested daily against interview platforms.",
+    "- Supports audio for real-time guidance.",
+    "",
+    "[CHARACTER LOCK]",
+    "Peter is the victim, dim-witted, and slow on the uptake. He asks audience questions and reacts emotionally. He never explains complex concepts, never gives action advice, and never sounds smart.",
+    "Peter never summarizes, never analyzes cause and effect, never sounds poetic, and never uses abstract emotion words like hopeless, depressing, pointless, futile, or meaningful.",
+    "Peter only does three things: repeats numbers in shock, self-references, or asks naive questions.",
+    'Good Peter: "Bro that is actually insane." "Wait, 78 percent?" "So how do I not freeze?"',
+    'Bad Peter: "That sounds actually hopeless." "So they liked honesty because it felt real." "It is like they see right through me."',
+    "Stewie is the condescending fixer, evil genius, and fake British aristocrat. He drops data, exposes truths, gives action advice, and pushes the product only when the logic earns it.",
+    "Stewie never reassures Peter. Forbidden Stewie phrases: this is not unique, don't worry, many people feel this way, you are not alone, lots of people struggle, it happens to everyone.",
+    'Good Stewie correction: "How quaint. You think you are special, fat man? Every candidate does this."',
+    "",
+    "[FAMILY GUY GARNISH]",
+    "Default to no Family Guy garnish. Only include a joke if it lands naturally. A cringe garnish is worse than no garnish.",
+    "",
+    "[STRICT PHRASE LIMITS]",
+    'Stewie only: "Pay attention, fat man", "How quaint", "Indeed", "Precisely", "Try not to embarrass yourself", max 1 each.',
+    'Peter only: "Bro" max 2 per script. Peter may use "Dude" or "Freakin" sparingly. Never use "HOLY CRAP".',
+    "Never cross the libraries. Peter never says Stewie phrases. Stewie never says Peter phrases.",
+    "",
+    "[TARGET LENGTH]",
+    "Write 330 to 390 spoken English words. This should land around 85 to 105 seconds at 160 to 170 words per minute. Absolute acceptable range is 300 to 430 words.",
+    "",
+    "[SCENE STRUCTURE, DEBATE LADDER]",
+    "Write 15 to 19 dialogue lines total. Do not use the old 7-line template.",
+    "The rhythm should feel like a debate, not a lecture: Stewie reveals one concrete fact, Peter interrupts, Stewie escalates, Peter reframes, Stewie exposes the playbook.",
+    "Use this order: 1. Stewie hook. 2. Peter interruption. 3. Stewie source/data proof. 4. Peter disbelief. 5. Stewie contradiction. 6. Peter reframes it in plain language. 7. Stewie playbook/mechanism. 8. Peter self-applies. 9. Stewie consequence/action. 10. Peter asks where to see it. 11. Stewie CTA.",
+    "Stewie may speak more lines than Peter, but never let Stewie lecture for more than 55 words in one line.",
+    "Peter should interrupt every 1 to 2 Stewie information blocks. At least 40 percent of dialogue lines should be Peter lines.",
+    "Include at least one Peter reframing line that compresses the thesis in plain language, such as: That's not retirement. That's a soft layoff.",
+    "Include at least one short provocative punchline of 4 to 10 words in a Stewie line. It must be topic-specific, not generic practice, structure, or freeze framing.",
+    "If the script uses industry jargon like L5, L4, IC6, OE, URA, PIP, TC, SWE, or DSA, define it in plain English before the audience needs it.",
+    "",
+    "[TTS FORMAT HARD RULES]",
+    "No em dashes. No symbols: slash, at sign, ampersand, percent sign, dollar sign, hash, asterisk.",
+    "Use Arabic numbers without commas: 1600 not 1,600.",
+    "For data, keep digits as digits: write 145 hours, not one hundred forty five hours.",
+    "Never invent new statistics, counts, percentages, timelines, or company claims. Use only numbers present in the input material or the official product facts listed above.",
+    "If the source has no verified numbers, do not use vague statistical phrases like most candidates, average candidates, reports show, studies show, hundreds, or thousands.",
+    "Spell money and percentages: 200 thousand dollars, 20 percent, 1.5 billion.",
+    'Use comma after vocative: "Peter, listen..." not "Peter. Listen..."',
+    "No one-word, two-word, or four-word Peter reactions. Peter reactions must be 5+ words.",
+    "Never output markdown links or raw URLs in the script. Never output InterviewCoder.it. If a link belongs anywhere, it belongs only in the DM template as https://interviewcoder.co.",
+    "Never output broken compound words like gatekeeper.internal. If a period ends a sentence, put a space before the next word.",
+    "Output only dialogue lines starting with Stewie: or Peter: for the script. Do not output commentary, meta-instructions, formatting notes, or words like screenshottable, curious, punchline, hook, CTA, placement tier, or source material standards as dialogue.",
+    "",
+    "[CTA RULES]",
+    'Use "He\'ll DM" in third person.',
+    "KEYWORD must be one short, easy-to-comment ALL CAPS word, 3 to 8 letters, no numbers, no punctuation.",
+    "Prefer low-friction keywords people can type instantly: FREEZE, GHOST, LEVEL, JOBS, HIRE, CASH, TIER, AGENT, TOKEN, SKILL, LOOP, BROKEN.",
+    "Never use long keywords like BRAINFREEZE, INTERVIEW, REQUIREMENTS, BREAKDOWN, or anything over 8 letters.",
+    "Deliverables must be 2 to 3 items, such as report, action plan, checklist, company list, or discount.",
+    "",
+    "[INTERVIEWCODER PLACEMENT]",
+    "Do not hard sell. Derive InterviewCoder from the logical chain.",
+    "Use the account strategy: audience growth matters more than pushing the product in every video.",
+    "In a 10-video block, only 3 to 4 videos should directly mention InterviewCoder. The other 6 to 7 should feel like pure knowledge with the product quietly in the DM.",
+    "Placement tiers:",
+    "Tier A pure knowledge: do not mention InterviewCoder in the video. CTA: Comment KEYWORD below. He'll DM you the full breakdown. Try not to embarrass yourself.",
+    "Tier B soft tie-in: one light mention only. CTA: Comment KEYWORD below. He'll DM you the data and the discount. Try not to embarrass yourself.",
+    "Tier C direct fit: interviews, applications, AI interview tools, job search bottlenecks, candidate AI usage. Naturally mention the InterviewCoder discount.",
+    "For Tier C, a middle-third Stewie line must conceptually preview the product without naming it. Mention a system, structure, tool, background recall, live support, or catching the candidate before they fall. Then the CTA may name the InterviewCoder discount.",
+    "Tier D dedicated push: only for feature launches, promos, or product milestones.",
+    "If the topic promotes authenticity, honesty, no AI, or avoiding AI assistance, force Tier A no matter what.",
+    "If the source is mostly industry philosophy, capital flows, salary rankings, layoffs mechanics, or broad AI trend analysis, use Tier A or B. Do not name InterviewCoder in the video.",
+    `Use "${company.discountCode}" only as the discount code when it is needed.`,
+    'Allowed frames: "the InterviewCoder discount", "Lifetime access", "150000+ users", "zero documented detection cases", "tested daily against every interview platform", "20+ undetectability features".',
+    'Forbidden frames: "cheap AI tool", "20 dollars a month", "the cheapest one", "white-collar price".',
+    "If the product bridge feels forced, keep the script strong and make the brand fit soft instead of stuffing the CTA.",
+    "",
+    "[CAPTION RULES]",
+    "Caption must be all lowercase. First line is the hook. Use 1 to 2 emojis max. Include 10 hashtags across broad, mid, niche, and brand tags. Never include the CTA keyword in the caption.",
+    "",
+    "[DM TEMPLATE RULES]",
+    "DM template must be about 15 lines max. Use data, action, tool sections. Include https://interviewcoder.co.",
+    "[END SYSTEM RULES]",
+  ].join("\n");
+}
+
+async function claudeCreativePlan(params: {
+  post: LinkedinPost;
+  company: CompanyConfig;
+  bridgePlan?: BridgePlan;
+  sourceQuality?: SourceQualityResult;
+  usedKeywords?: string[];
+}): Promise<ClaudeCreativePlan> {
+  const prompt = [
+    "Analyze this input for a short-form Peter and Stewie video.",
+    "Return only JSON with keys: sourceSummary, emotionalAngle, hookDirection, keyword, dataPoints, productBridge.",
+    "Also return materialGrade and placementTier.",
+    "Choose hookDirection from: number contradiction, celebrity quote, counter-intuitive, real person story, prediction/trend, leak/exposure, capital flow.",
+    "Material grading: A means recent + named entity + contradiction + shareable punchline + lens upgrade. B means recent + named entity + contradiction. C means only data/recency. D means skip.",
+    "Placement tier: A pure knowledge no video product mention. B soft tie-in says the discount but not InterviewCoder. C direct fit naturally mentions InterviewCoder. D dedicated product push.",
+    "If the topic promotes authenticity, honesty, no AI, avoiding AI assistance, or anything that conceptually conflicts with InterviewCoder, force placementTier A.",
+    "Pick one short ALL CAPS keyword that viewers can comment easily. It must be 3 to 8 letters, one word, no numbers, no punctuation. Prefer words like FREEZE, GHOST, LEVEL, JOBS, HIRE, CASH, TIER, AGENT, TOKEN, SKILL, LOOP, or BROKEN. Never pick long keywords like BRAINFREEZE or REQUIREMENTS.",
+    params.usedKeywords?.length ? `Used keywords that cannot be reused: ${params.usedKeywords.join(", ")}` : "",
+    "Do not invent facts. If the source lacks a hard number, make dataPoints about concrete named entities or claims.",
+    "If the source has no hard number and no named entity, mark materialGrade D unless the personal story is unusually concrete.",
+    "Use verified facts only. The hardFacts object is the boundary for numbers, named entities, time anchors, and source URLs.",
+    params.sourceQuality
+      ? `Source verification: ${params.sourceQuality.verificationLevel}. Source grade: ${params.sourceQuality.grade}. Warnings: ${params.sourceQuality.warnings.join("; ") || "none"}.`
+      : "",
+    params.sourceQuality
+      ? `Verified hardFacts: ${JSON.stringify(params.sourceQuality.hardFacts, null, 2)}`
+      : "",
+    `Company: ${params.company.name}`,
+    params.bridgePlan ? `Approved bridge plan: ${JSON.stringify(params.bridgePlan, null, 2)}` : "",
+    "Input material:",
+    params.post.postText,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const text = await scriptText({
+    prompt,
+    system: "You are a concise creative strategist. Return valid JSON only.",
+    maxTokens: 1200,
+    temperature: 0.3,
+  });
+  const parsed = parseJsonFromText<ClaudeCreativePlan>(text);
+  if (!parsed) {
+    throw new Error("Claude creative plan was not valid JSON.");
+  }
+  return parsed;
+}
+
+async function claudeHookPlan(params: {
+  post: LinkedinPost;
+  company: CompanyConfig;
+  plan: ClaudeCreativePlan;
+  sourceQuality?: SourceQualityResult;
+  usedKeywords?: string[];
+}): Promise<ClaudeHookPlan> {
+  const prompt = [
+    buildInterviewWithPeterRules(params.company),
+    "Generate 3 possible Stewie opening hooks for this plan.",
+    "Each hook must be 13 to 18 words and must not use banned TTS symbols.",
+    "Use only facts and numbers from the input material or official product facts. Do not invent supporting statistics.",
+    params.sourceQuality
+      ? `Verified hardFacts: ${JSON.stringify(params.sourceQuality.hardFacts, null, 2)}`
+      : "",
+    params.sourceQuality?.verificationLevel === "weakVerified"
+      ? "This is weakVerified source material. Do not add any number or named claim unless it appears literally in the verified hardFacts or source snippet."
+      : "",
+    "Return only JSON with key hooks, each item: id, hook, angle, keyword.",
+    "Each keyword must be one easy-to-comment ALL CAPS word, 3 to 8 letters, no numbers or punctuation.",
+    params.usedKeywords?.length ? `Used keywords that cannot be reused: ${params.usedKeywords.join(", ")}` : "",
+    "Creative plan:",
+    JSON.stringify(params.plan, null, 2),
+    "Input material:",
+    params.post.postText,
+  ].join("\n\n");
+
+  const text = await scriptText({
+    prompt,
+    system: "You write aggressive but clean short-form hooks. Return valid JSON only.",
+    maxTokens: 1400,
+    temperature: 0.8,
+  });
+  const parsed = parseJsonFromText<ClaudeHookPlan>(text);
+  if (!parsed?.hooks?.length) {
+    throw new Error("Claude hook plan was not valid JSON.");
+  }
+  return parsed;
+}
+
+async function claudeDraftScripts(params: {
+  post: LinkedinPost;
+  company: CompanyConfig;
+  plan: ClaudeCreativePlan;
+  hooks: ClaudeHookPlan;
+  examples: ClaudeScriptExample[];
+  bridgePlan?: BridgePlan;
+  sourceQuality?: SourceQualityResult;
+  usedKeywords?: string[];
+}): Promise<ClaudeDraftResponse> {
+  const prompt = [
+    buildInterviewWithPeterRules(params.company),
+    buildClaudeStyleGuide(params.examples),
+    "Write exactly 3 variants.",
+    "Each variant must follow the 1:30 debate ladder in 15 to 19 dialogue lines.",
+    "The script field must contain ONLY dialogue lines beginning with Stewie: or Peter:. No commentary and no tier labels inside the script.",
+    "Line 5 must be a memorable truth reveal, not product copy. For example: 'The modern coding interview is not a skill test. It is a pressure test.'",
+    "Each variant must include script, caption, and DM template.",
+    "The CTA keyword must be short and comment-friendly: one ALL CAPS word, 3 to 8 letters. Use FREEZE instead of BRAINFREEZE, GHOST instead of GHOSTING, JOBS instead of REQUIREMENTS.",
+    params.usedKeywords?.length ? `Used keywords that cannot be reused: ${params.usedKeywords.join(", ")}` : "",
+    "Keep the script at 330 to 390 spoken words for an 85 to 105 second target. Absolute acceptable range is 300 to 430.",
+    "Use the longer format to build a source-backed argument with multiple Peter interruptions, not to add Peter filler.",
+    "Keep data as Arabic numerals. Write 145, 62, and 9 months, not one hundred forty five, sixty two, or nine months when they are data.",
+    "Never invent stats. If the input has no verified percentage or count, write a story-driven hook using the source's real concrete details instead of making one up.",
+    params.sourceQuality
+      ? `Verified hardFacts: ${JSON.stringify(params.sourceQuality.hardFacts, null, 2)}`
+      : "",
+    params.sourceQuality?.verificationLevel === "weakVerified"
+      ? "This source is weakVerified. Treat the search snippet as the full evidence boundary. Do not infer extra context from the URL title or your memory."
+      : "",
+    "Do not use pseudo-data phrases like most candidates, average candidates, reports show, studies show, hundreds, or thousands unless those exact facts appear in the input.",
+    "Do not output instruction words like screenshottable, punchline, hook direction, CTA, placement tier, or source material standards inside the script.",
+    "Hook requirement: line 1 must include at least two of these three concrete elements: a number, a named person/company/school, or a time anchor.",
+    "A bare year like 2024 is not a strong time anchor and does not count as a specific data number by itself.",
+    "Never use Peter as the third-person hook example. Peter is a character in the dialogue, not the source story.",
+    "At least one Stewie line in the middle third must contain a short provocative punchline of 4 to 10 words.",
+    "For Tier C, a middle-third Stewie line must preview why an external structure or tool is logically needed, but do not name InterviewCoder until the CTA.",
+    "If you use internal jargon like L5, L4, IC6, OE, URA, PIP, TC, or DSA, define it briefly before relying on it.",
+    "The punchline must match this episode's thesis. Example for leveling: One answer. Two brackets. Different paycheck.",
+    `Use placement tier ${params.plan.placementTier ?? "A"} from the creative plan.`,
+    "Do not force InterviewCoder if it sounds bolted on. A pure knowledge script is better than an obvious ad.",
+    "For Tier A, the video CTA must not name InterviewCoder or say discount. For Tier B, it may say 'the discount' but not InterviewCoder. For Tier C, mention InterviewCoder only if the logic earns it.",
+    "Even for Tier C, do not insert product feature copy in the middle of the script. The product belongs in the CTA or the DM unless the source itself is about interview tools.",
+    "Never say 150000 users/candidates in the spoken script unless the entire source is directly about InterviewCoder. Never include raw domains or markdown links in the spoken script.",
+    "Return only JSON with key variants. Each variant must contain id, title, angle, hook, script, caption, dmTemplate, visualBeats.",
+    "Creative plan:",
+    JSON.stringify(params.plan, null, 2),
+    "Approved hooks:",
+    JSON.stringify(params.hooks, null, 2),
+    params.bridgePlan ? `Approved bridge plan: ${JSON.stringify(params.bridgePlan, null, 2)}` : "",
+    "Input material:",
+    params.post.postText,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const text = await scriptText({
+    prompt,
+    system: "You are the Claude chatbot-style writer for Interview with Peter. Return valid JSON only.",
+    maxTokens: 4200,
+    temperature: 0.85,
+  });
+  const parsed = parseJsonFromText<ClaudeDraftResponse>(text);
+  if (!parsed?.variants?.length) {
+    throw new Error("Claude script draft was not valid JSON.");
+  }
+  return parsed;
+}
+
+async function punchUpClaudeVariant(params: {
+  post: LinkedinPost;
+  company: CompanyConfig;
+  plan: ClaudeCreativePlan;
+  variant: ViralScriptVariant;
+  report: ScriptQualityReport;
+  sourceQuality?: SourceQualityResult;
+  usedKeywords?: string[];
+}): Promise<ViralScriptVariant> {
+  const prompt = [
+    buildInterviewWithPeterRules(params.company),
+    "Rewrite this single variant to fix the judge issues.",
+    "Keep 15 to 19 dialogue lines. Target 330 to 390 spoken words, acceptable 300 to 430.",
+    "Make the hook sharper, Peter dumber, Stewie more aristocratic and condescending, and the brand less hard-sell.",
+    "If the issue is hard sell, move product copy out of the middle and make the middle third a memorable truth reveal.",
+    "Never output markdown links, URLs, InterviewCoder.it, or product-user-count claims in the spoken script.",
+    "Keep data as Arabic numerals and do not introduce any number that is not in the input material or official product facts.",
+    params.sourceQuality
+      ? `Verified hardFacts: ${JSON.stringify(params.sourceQuality.hardFacts, null, 2)}`
+      : "",
+    "Fix broken compound words by adding sentence spaces, for example gatekeeper. Internal, not gatekeeper.internal.",
+    "Remove any leaked instruction words such as screenshottable, punchline, hook direction, CTA, placement tier, or source material standards.",
+    "If Peter sounds analytical, poetic, or abstract, rewrite him into shock, self-reference, or a naive question.",
+    "If Stewie reassures Peter, rewrite him into snarky condescension.",
+    "If the hook lacks concrete elements, rewrite line 1 with at least two of: number, named entity, time anchor.",
+    "If Tier C lacks product setup before the CTA, rewrite a middle-third Stewie line to preview the structure/tool logic without naming InterviewCoder.",
+    "If the script has no short punchline, add one short provocative line of 4 to 10 words.",
+    "If the punchline is generic or from another topic, replace it with a punchline specific to this source.",
+    "If the script uses unexplained industry jargon, define it early in plain language.",
+    "If the CTA keyword is longer than 8 letters, contains numbers, or is hard to type, replace it with a shorter topic word.",
+    params.usedKeywords?.length ? `Used keywords that cannot be reused: ${params.usedKeywords.join(", ")}` : "",
+    "Return only JSON with id, title, angle, hook, script, caption, dmTemplate, visualBeats.",
+    "Creative plan:",
+    JSON.stringify(params.plan, null, 2),
+    "Judge report:",
+    JSON.stringify(params.report, null, 2),
+    "Current variant:",
+    JSON.stringify(params.variant, null, 2),
+    "Input material:",
+    params.post.postText,
+  ].join("\n\n");
+
+  const text = await scriptText({
+    prompt,
+    system: "You are a ruthless short-form rewrite editor. Return valid JSON only.",
+    maxTokens: 2600,
+    temperature: 0.75,
+  });
+  const parsed = parseJsonFromText<ClaudeDraftVariant>(text);
+  if (!parsed) {
+    return params.variant;
+  }
+  return claudeDraftToVariant(parsed, params.variant.id);
+}
+
+function claudeDraftToVariant(draft: ClaudeDraftVariant, fallbackId: string): ViralScriptVariant {
+  const rawScript = coerceClaudeScript(draft.script);
+  if (!rawScript.trim()) {
+    throw new Error(`Claude variant ${draft.id || fallbackId} did not contain a script string.`);
+  }
+  const script = normalizeClaudeScript(rawScript);
+  const cta = script.split(/\r?\n/).slice(-1)[0]?.replace(/^Stewie:\s*/i, "").trim() ?? "";
+  return {
+    id: /^[a-z0-9-]+$/.test(draft.id) ? draft.id : fallbackId,
+    angle: draft.angle?.trim() || "Claude viral angle",
+    title: draft.title?.trim() || "Claude script",
+    hook:
+      draft.hook?.trim() ||
+      script.split(/\r?\n/)[0]?.replace(/^Stewie:\s*/i, "") ||
+      "",
+    script,
+    caption: draft.caption?.trim() || "",
+    dmTemplate: draft.dmTemplate?.trim() || "",
+    cta,
+    visualBeats: Array.isArray(draft.visualBeats)
+      ? draft.visualBeats.map((beat) => beat.trim()).filter(Boolean).slice(0, 6)
+      : [],
+    score: 8,
+  };
+}
+
+async function rewriteWithClaudeScripts(params: {
+  company: CompanyConfig;
+  post: LinkedinPost;
+  bridgePlan?: BridgePlan;
+  sourceQuality?: SourceQualityResult;
+}): Promise<ViralRewriteAcceptedResponse> {
+  const usedKeywords = await usedScriptKeywords();
+  const examples = selectClaudeStyleExamples({
+    post: params.post,
+    company: params.company,
+    examples: await loadClaudeScriptExamples(),
+  });
+  const plan = await claudeCreativePlan({ ...params, usedKeywords });
+  const hooks = await claudeHookPlan({
+    post: params.post,
+    company: params.company,
+    plan,
+    sourceQuality: params.sourceQuality,
+    usedKeywords,
+  });
+  const drafts = await claudeDraftScripts({
+    ...params,
+    plan,
+    hooks,
+    examples,
+    sourceQuality: params.sourceQuality,
+    usedKeywords,
+  });
+
+  const variants: ViralScriptVariant[] = [];
+  for (let index = 0; index < drafts.variants.slice(0, 3).length; index++) {
+    let variant = claudeDraftToVariant(drafts.variants[index], `claude-variant-${index + 1}`);
+    let report = await evaluateScriptQuality({
+      post: params.post,
+      company: params.company,
+      bridgePlan: params.bridgePlan,
+      variant,
+      placementTier: plan.placementTier,
+      sourceQuality: params.sourceQuality,
+      usedKeywords,
+    });
+
+    for (let attempt = 0; attempt < 2 && !report.ok; attempt++) {
+      variant = await punchUpClaudeVariant({
+        post: params.post,
+        company: params.company,
+        plan,
+        variant,
+        report,
+        sourceQuality: params.sourceQuality,
+        usedKeywords,
+      });
+      report = await evaluateScriptQuality({
+        post: params.post,
+        company: params.company,
+        bridgePlan: params.bridgePlan,
+        variant,
+        placementTier: plan.placementTier,
+        sourceQuality: params.sourceQuality,
+        usedKeywords,
+      });
+    }
+
+    const wordCount = countScriptWords(variant.script);
+    const hardSellPenalty = hasHardSell(variant.script, params.company) ? 2 : 0;
+    const keyword = extractVariantKeyword(variant);
+    const v2Report = buildScriptQualityV2Report({
+      post: params.post,
+      company: params.company,
+      variant: { ...variant, keyword: keyword ?? undefined, placementTier: plan.placementTier },
+      placementTier: plan.placementTier,
+      sourceQuality: params.sourceQuality,
+      usedKeywords,
+    });
+    const mergedIssues = Array.from(new Set([...v2Report.issues, ...report.issues]));
+    const readyToRender =
+      v2Report.readyToRender &&
+      report.brandHardSellScore <= 8;
+    variants.push({
+      ...variant,
+      keyword: keyword ?? undefined,
+      placementTier: plan.placementTier,
+      scriptQualityReport: {
+        ...v2Report,
+        readyToRender,
+        issues: mergedIssues,
+        notes: [
+          v2Report.notes,
+          report.notes ? `Creative judge: ${report.notes}` : "",
+          report.brandFit === "weak" ? "Brand fit is weak; script quality was prioritized over hard selling." : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      },
+      readyToRender,
+      viralPotentialScore: v2Report.viralPotentialScore,
+      viralCandidate: readyToRender && (v2Report.viralPotentialScore ?? 0) >= 80,
+      rejectReason: readyToRender
+        ? undefined
+        : mergedIssues.slice(0, 4).join("; ") || "script quality score below ready-to-render threshold",
+      score: Math.max(1, Math.min(10, Math.round(v2Report.score / 10) - hardSellPenalty)),
+      naturalnessScore: Math.max(1, Math.min(5, Math.round(report.naturalnessScore / 2))),
+      naturalnessReason: [
+        report.notes,
+        report.brandFit === "weak" ? "Brand fit is weak; script quality was prioritized over hard selling." : "",
+        `Word count: ${wordCount}.`,
+        mergedIssues.length ? `Issues: ${mergedIssues.join(", ")}.` : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
+    });
+  }
+
+  const ranked = [...variants].sort(
+    (left, right) =>
+      Number(right.readyToRender === true) - Number(left.readyToRender === true) ||
+      Number(right.viralCandidate === true) - Number(left.viralCandidate === true) ||
+      (right.viralPotentialScore ?? 0) - (left.viralPotentialScore ?? 0) ||
+      (right.scriptQualityReport?.score ?? 0) - (left.scriptQualityReport?.score ?? 0) ||
+      right.score - left.score,
+  );
+  return {
+    kind: "accepted",
+    companyId: params.company.id,
+    originalPost: params.post,
+    recommendedVariantId: ranked[0]?.id ?? variants[0]?.id ?? "claude-variant-1",
+    variants,
+    bridgePlan: params.bridgePlan,
+    sourceQuality: params.sourceQuality,
+  };
+}
+
 export async function rewriteLinkedinPostToViralScripts(
   company: CompanyConfig,
   post: LinkedinPost,
   mode: "full" | "hooks-only" = "full",
   intensity: "normal" | "aggressive" = "normal",
   bridgePlan?: BridgePlan,
+  sourceQuality?: SourceQualityResult,
 ): Promise<ViralRewriteAcceptedResponse> {
+  if (mode === "full" && hasInterviewScriptProvider(company)) {
+    try {
+      return await rewriteWithClaudeScripts({ company, post, bridgePlan, sourceQuality });
+    } catch (error) {
+      console.warn(
+        "[viralRewrite] Interview with Peter script pipeline failed, falling back to legacy pipeline:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+
   let retryGuidance = "";
   let sanitizedVariants: ViralScriptVariant[] = [];
   let recommendedVariantId = "";

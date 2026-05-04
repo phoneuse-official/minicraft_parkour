@@ -3,7 +3,7 @@ import "server-only";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 
 import type { CompanyId } from "@/config/brand";
-import { GENERATED_DIR, HISTORY_PATH } from "@/lib/generatedPaths";
+import { GENERATED_HISTORY_DIR, HISTORY_PATH } from "@/lib/generatedPaths";
 import type { HistoryEntry, LinkedinPost, ViralRewriteAcceptedResponse } from "./types";
 
 function toId(): string {
@@ -11,7 +11,7 @@ function toId(): string {
 }
 
 async function ensureGeneratedDir() {
-  await mkdir(GENERATED_DIR, { recursive: true });
+  await mkdir(GENERATED_HISTORY_DIR, { recursive: true });
 }
 
 export async function readHistory(): Promise<HistoryEntry[]> {

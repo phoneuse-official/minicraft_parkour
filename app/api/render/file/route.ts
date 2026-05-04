@@ -46,7 +46,7 @@ export async function GET(req: Request) {
     );
   }
 
-  const filename = `brainrot-${company.id}-${variantId}-${formatMtimeStamp(stats.mtime)}.mp4`;
+  const filename = `${company.id}-${variantId}-${formatMtimeStamp(stats.mtime)}.mp4`;
   const nodeStream = createReadStream(outputPath);
   const webStream = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>;
 

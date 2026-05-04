@@ -4,6 +4,8 @@ export type VideoVariant = {
   id: string;
   title: string;
   script: string;
+  caption?: string;
+  dmTemplate?: string;
   enableBroll: boolean;
   recommended?: boolean;
 };

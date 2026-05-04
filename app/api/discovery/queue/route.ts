@@ -3,12 +3,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { isCompanyId, type CompanyId } from "@/config/brand";
 import { queueEntryToDto, readQueue } from "@/lib/discovery/store";
 import type { DiscoveryPlatform, QueueStatus } from "@/lib/discovery/types";
+import { displayGeneratedDir } from "@/lib/generatedPaths";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 function isPlatform(value: string | null): value is DiscoveryPlatform {
-  return value === "reddit" || value === "x" || value === "linkedin";
+  return value === "web" || value === "reddit" || value === "x" || value === "linkedin";
 }
 
 function isStatus(value: string | null): value is QueueStatus {
@@ -21,6 +22,22 @@ function isStatus(value: string | null): value is QueueStatus {
     value === "rejected" ||
     value === "expired"
   );
+}
+
+function platformRank(platform: DiscoveryPlatform): number {
+  if (platform === "web") return 4;
+  if (platform === "linkedin") return 3;
+  if (platform === "x") return 2;
+  if (platform === "reddit") return 1;
+  return 0;
+}
+
+function materialRank(grade: "A" | "B" | "C" | "D" | undefined): number {
+  if (grade === "A") return 4;
+  if (grade === "B") return 3;
+  if (grade === "C") return 1;
+  if (grade === "D") return -2;
+  return 0;
 }
 
 export async function GET(req: NextRequest) {
@@ -53,6 +70,14 @@ export async function GET(req: NextRequest) {
       const rightScore = companyId
         ? right.scores.compositeScore[companyId]
         : Math.max(...Object.values(right.scores.compositeScore));
+      if (statusFilter === "new") {
+        return (
+          materialRank(right.scores.materialGrade) - materialRank(left.scores.materialGrade) ||
+          platformRank(right.candidate.platform) - platformRank(left.candidate.platform) ||
+          rightScore - leftScore ||
+          right.updatedAt.localeCompare(left.updatedAt)
+        );
+      }
       return rightScore - leftScore || right.updatedAt.localeCompare(left.updatedAt);
     });
 
@@ -60,5 +85,6 @@ export async function GET(req: NextRequest) {
     entries: entries.slice(0, limit).map(queueEntryToDto),
     total: entries.length,
     sortKey: companyId ? `compositeScore.${companyId}` : "maxCompositeScore",
+    outputDir: displayGeneratedDir(),
   });
 }

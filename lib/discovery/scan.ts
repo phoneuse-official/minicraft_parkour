@@ -4,7 +4,9 @@ import { DISCOVERY_CONFIG } from "@/config/discoverySources";
 import { redditProvider } from "./providers/redditProvider";
 import { xProvider } from "./providers/xProvider";
 import { linkedinProvider } from "./providers/linkedinProvider";
+import { webProvider } from "./providers/webProvider";
 import { rawVelocity, scoreCandidates } from "./scoring";
+import { preflightWebSource } from "./sourcePreflight";
 import {
   DiscoveryLockError,
   appendBaselineSamples,
@@ -33,6 +35,7 @@ const PROVIDERS: Record<DiscoveryPlatform, DiscoveryProvider> = {
   reddit: redditProvider,
   x: xProvider,
   linkedin: linkedinProvider,
+  web: webProvider,
 };
 
 function emptyPlatformSummary() {
@@ -43,6 +46,7 @@ function emptyPlatformSummary() {
     disabled: false,
     rateLimited: false,
     errors: [] as string[],
+    filterReasons: {} as Record<string, number>,
   };
 }
 
@@ -56,6 +60,18 @@ function isSpam(candidate: CandidatePost): boolean {
   return /(giveaway|airdrop|promo code|nft mint|casino|betting|porn)/.test(text);
 }
 
+function isRemovedOrUnavailable(candidate: CandidatePost): boolean {
+  const haystack = `${candidate.url} ${candidate.title ?? ""} ${candidate.text}`.toLowerCase();
+  return (
+    haystack.includes("removed_by_moderator") ||
+    haystack.includes("[deleted]") ||
+    haystack.includes("[removed]") ||
+    haystack.includes("sorry, this post was removed") ||
+    haystack.includes("this content is unavailable") ||
+    haystack.includes("page not found")
+  );
+}
+
 function recentBridgeRejected(entry: QueueEntry | undefined, candidateCompany?: string): boolean {
   if (!entry || !candidateCompany) {
     return false;
@@ -67,14 +83,77 @@ function recentBridgeRejected(entry: QueueEntry | undefined, candidateCompany?: 
   return Date.now() - new Date(entry.updatedAt).getTime() < 7 * 24 * 60 * 60 * 1000;
 }
 
-function cheapFilter(candidates: CandidatePost[], queue: QueueEntry[], config: DiscoveryConfig): CandidatePost[] {
+function bumpReason(
+  reasons: Partial<Record<DiscoveryPlatform, Record<string, number>>>,
+  platform: DiscoveryPlatform,
+  reason: string,
+) {
+  const platformReasons = reasons[platform] ?? {};
+  platformReasons[reason] = (platformReasons[reason] ?? 0) + 1;
+  reasons[platform] = platformReasons;
+}
+
+async function preflightSources(candidates: CandidatePost[]): Promise<{
+  kept: CandidatePost[];
+  filterReasons: Partial<Record<DiscoveryPlatform, Record<string, number>>>;
+}> {
+  const kept: CandidatePost[] = [];
+  const filterReasons: Partial<Record<DiscoveryPlatform, Record<string, number>>> = {};
+  const webCandidates = candidates.filter((candidate) => candidate.platform === "web");
+  const webResults = new Map<string, Awaited<ReturnType<typeof preflightWebSource>>>();
+  const concurrency = 6;
+  let nextIndex = 0;
+
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, webCandidates.length) }, async () => {
+      while (nextIndex < webCandidates.length) {
+        const candidate = webCandidates[nextIndex];
+        nextIndex += 1;
+        if (!candidate) continue;
+        webResults.set(candidate.id, await preflightWebSource(candidate));
+      }
+    }),
+  );
+
+  for (const candidate of candidates) {
+    if (candidate.platform !== "web") {
+      kept.push(candidate);
+      continue;
+    }
+    const result = webResults.get(candidate.id);
+    if (!result?.keep) {
+      bumpReason(filterReasons, "web", result?.reason ?? "source unavailable");
+      continue;
+    }
+    if (result.verificationLevel === "weakVerified") {
+      bumpReason(filterReasons, "web", "weak verified snippet only");
+    }
+    kept.push({
+      ...candidate,
+      sourceContext: {
+        ...candidate.sourceContext,
+        verificationLevel: result.verificationLevel,
+        verificationReason: result.reason,
+      },
+    });
+  }
+
+  return { kept, filterReasons };
+}
+
+function cheapFilter(candidates: CandidatePost[], queue: QueueEntry[], config: DiscoveryConfig): {
+  kept: CandidatePost[];
+  filterReasons: Partial<Record<DiscoveryPlatform, Record<string, number>>>;
+} {
   const byId = new Map(queue.map((entry) => [entry.candidate.id, entry]));
   const seen = new Set<string>();
   const result: CandidatePost[] = [];
+  const filterReasons: Partial<Record<DiscoveryPlatform, Record<string, number>>> = {};
 
   for (const candidate of candidates) {
     const canonical = candidate.url || candidate.id;
     if (seen.has(candidate.id) || seen.has(canonical)) {
+      bumpReason(filterReasons, candidate.platform, "duplicate");
       continue;
     }
     seen.add(candidate.id);
@@ -85,18 +164,27 @@ function cheapFilter(candidates: CandidatePost[], queue: QueueEntry[], config: D
       recentBridgeRejected(existing, "interviewcoder") &&
       recentBridgeRejected(existing, "cluely")
     ) {
+      bumpReason(filterReasons, candidate.platform, "recent bridge reject");
       continue;
     }
     if (!isFresh(candidate, config.freshnessHours)) {
+      bumpReason(filterReasons, candidate.platform, "too old");
       continue;
     }
     if (candidate.flags.over18 || candidate.flags.stickied || candidate.flags.reply || candidate.flags.repost) {
+      bumpReason(filterReasons, candidate.platform, "reply repost or unsafe flag");
       continue;
     }
     if (!candidate.text.trim()) {
+      bumpReason(filterReasons, candidate.platform, "empty text");
+      continue;
+    }
+    if (isRemovedOrUnavailable(candidate)) {
+      bumpReason(filterReasons, candidate.platform, "removed or unavailable");
       continue;
     }
     if (isSpam(candidate)) {
+      bumpReason(filterReasons, candidate.platform, "spam");
       continue;
     }
     result.push(candidate);
@@ -105,7 +193,7 @@ function cheapFilter(candidates: CandidatePost[], queue: QueueEntry[], config: D
     }
   }
 
-  return result;
+  return { kept: result, filterReasons };
 }
 
 async function runProvider(
@@ -153,15 +241,28 @@ export async function runDiscoveryScan(params: {
   config?: DiscoveryConfig;
   providers?: DiscoveryPlatform[];
   dryRun?: boolean;
+  resetQueue?: boolean;
 } = {}): Promise<DiscoveryScanSummary> {
   const config = params.config ?? DISCOVERY_CONFIG;
   const startedAt = new Date().toISOString();
   const scanId = `scan-${Date.now().toString(36)}`;
-  const providerNames = params.providers ?? ["reddit", "x", "linkedin"];
+  const providerNames = params.providers ?? ["web", "reddit", "x", "linkedin"];
 
   try {
     return await withDiscoveryLock(async () => {
-      const queue = expireQueueEntries(await readQueue(), config.freshnessHours);
+      if (params.resetQueue && !params.dryRun) {
+        for (const name of providerNames) {
+          await writeSeenState(name, {});
+        }
+      }
+      const existingQueue = params.resetQueue
+        ? (await readQueue()).filter((entry) =>
+            Object.values(entry.statusByCompany).some(
+              (status) => status === "rendered" || status === "published",
+            ),
+          )
+        : await readQueue();
+      const queue = expireQueueEntries(existingQueue, config.freshnessHours);
       const summary: DiscoveryScanSummary = {
         startedAt,
         finishedAt: startedAt,
@@ -171,6 +272,7 @@ export async function runDiscoveryScan(params: {
         totalQueued: queue.length,
         llmScoresUsed: 0,
         perPlatform: {
+          web: emptyPlatformSummary(),
           reddit: emptyPlatformSummary(),
           x: emptyPlatformSummary(),
           linkedin: emptyPlatformSummary(),
@@ -191,7 +293,9 @@ export async function runDiscoveryScan(params: {
         allCandidates.push(...result.candidates);
       }
 
-      const filtered = cheapFilter(allCandidates, queue, config);
+      const filteredResult = cheapFilter(allCandidates, queue, config);
+      const preflightResult = await preflightSources(filteredResult.kept);
+      const filtered = preflightResult.kept;
       await appendBaselineSamples(
         filtered.map((candidate) => ({
           platform: candidate.platform,
@@ -207,14 +311,24 @@ export async function runDiscoveryScan(params: {
         summary.perPlatform[name].keptAfterFilters = filtered.filter(
           (candidate) => candidate.platform === name,
         ).length;
+        summary.perPlatform[name].filterReasons = filteredResult.filterReasons[name] ?? {};
+        for (const [reason, count] of Object.entries(preflightResult.filterReasons[name] ?? {})) {
+          summary.perPlatform[name].filterReasons[reason] =
+            (summary.perPlatform[name].filterReasons[reason] ?? 0) + count;
+        }
         summary.perPlatform[name].scored = scoredResult.scored.filter(
           (item) => item.candidate.platform === name,
         ).length;
       }
 
       const kept = scoredResult.scored.filter((item) =>
-        Object.values(item.scores.compositeScore).some(
-          (score) => score >= config.minCompositeScore,
+        item.scores.materialGrade !== "D" &&
+        (
+          item.scores.materialGrade === "A" ||
+          item.scores.materialGrade === "B" ||
+          Object.values(item.scores.compositeScore).some(
+            (score) => score >= config.minCompositeScore + 10,
+          )
         ),
       );
       const merged = mergeCandidates(queue, kept, config.freshnessHours);
@@ -255,6 +369,7 @@ export async function runDiscoveryScan(params: {
           totalQueued: 0,
           llmScoresUsed: 0,
           perPlatform: {
+            web: emptyPlatformSummary(),
             reddit: emptyPlatformSummary(),
             x: emptyPlatformSummary(),
             linkedin: emptyPlatformSummary(),

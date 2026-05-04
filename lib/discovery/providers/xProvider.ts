@@ -256,6 +256,20 @@ export const xProvider: DiscoveryProvider = {
             rateLimited = true;
             continue;
           }
+          if (response.status === 402) {
+            return {
+              provider: "x",
+              candidates,
+              errors: ["X API returned HTTP 402; disabling X for this scan"],
+              rateLimited: false,
+              disabled: true,
+              seenStatePatch: {
+                seenIds: Array.from(seenIds),
+                cursors,
+                cooldownUntil: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+              },
+            };
+          }
           if (!response.ok) {
             errors.push(`${query}: HTTP ${response.status}`);
             continue;
@@ -304,7 +318,22 @@ export const xProvider: DiscoveryProvider = {
           }
         }
       } catch (error) {
-        errors.push(`${query}: ${error instanceof Error ? error.message : String(error)}`);
+        const message = error instanceof Error ? error.message : String(error);
+        if (message.includes("HTTP 402")) {
+          return {
+            provider: "x",
+            candidates,
+            errors: ["X provider returned HTTP 402; disabling X for this scan"],
+            rateLimited: false,
+            disabled: true,
+            seenStatePatch: {
+              seenIds: Array.from(seenIds),
+              cursors,
+              cooldownUntil: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+            },
+          };
+        }
+        errors.push(`${query}: ${message}`);
       }
     }
 

@@ -17,7 +17,7 @@ import { searchKlipyGifs } from "./klipy";
 import { generateImageWithOpenAI, openaiStructuredOutput } from "./openai";
 import { normalizeForMatch } from "./parseScript";
 import { searchSerpApiImages } from "./serpapi";
-import type { PlannedSegment, RenderedBroll, Word } from "./types";
+import type { PlannedBroll, PlannedSegment, RenderedBroll, Word } from "./types";
 
 const ASSETS_DIR = path.join(process.cwd(), "public", "assets");
 const PRODUCT_IMAGES_DIR = path.join(ASSETS_DIR, "product-images");
@@ -56,8 +56,19 @@ type VisionResult = {
   }>;
 };
 
+type CardBrollPayload = {
+  kind: "data_card" | "source_receipt" | "playbook_card" | "reaction_card";
+  eyebrow: string;
+  title: string;
+  lines: string[];
+};
+
 function hashValue(input: string): string {
   return createHash("sha1").update(input).digest("hex");
+}
+
+function encodeCardBroll(payload: CardBrollPayload): string {
+  return `card://${Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")}`;
 }
 
 async function listBrandAssets(company: CompanyConfig): Promise<string[]> {
@@ -192,6 +203,335 @@ function validateImageBytes(bytes: Buffer, mimeType: string): boolean {
   return bytes.length > 100;
 }
 
+function looksLikeGenericStockCandidate(candidate: SearchImageCandidate): boolean {
+  const text = `${candidate.title} ${candidate.pageUrl} ${candidate.source}`.toLowerCase();
+  const genericStock =
+    /\b(stock|istock|shutterstock|getty|alamy|dreamstime|freepik|vecteezy|depositphotos|123rf|canva|pexels|unsplash|pixabay)\b/.test(text);
+  const genericPortrait =
+    /\b(headache|stress|stressed|anxiety|worried|confused|frustrated|tired|businessman|office worker|man holding head|woman holding head)\b/.test(text);
+  const isProofLike =
+    /\b(github|repo|chart|graph|report|news|company|website|screenshot|ranking|salary|data|study|survey|market|linkedin|google|amazon|openai|microsoft|meta)\b/.test(text);
+
+  return (genericStock && !isProofLike) || genericPortrait;
+}
+
+function mentionsProductUiOrPricing(text: string, company: CompanyConfig): boolean {
+  const lower = text.toLowerCase();
+  return (
+    lower.includes(company.name.toLowerCase()) ||
+    /\b(interviewcoder|interview coder|cluely|pricing table|choose plan|checkout|subscribe|subscription|basic plan|pro plan|premium plan|limited-time offer|discount code|plans?|monthly|per month)\b/.test(lower)
+  );
+}
+
+function requiresRealScreenshot(text: string): boolean {
+  return /\b(screenshot|website|site|pricing|plans?|dashboard|app|tool|platform|homepage|landing page|ui|interface|login|checkout)\b/i.test(text);
+}
+
+function explicitlyWantsProductScreenshot(segment: PlannedSegment, company: CompanyConfig): boolean {
+  const text = [
+    segment.text,
+    segment.brollPlan?.searchQuery ?? "",
+    segment.brollPlan?.visualReason ?? "",
+  ].join(" ").toLowerCase();
+  return (
+    segment.brollPlan?.visualType === "screenshot" &&
+    text.includes(company.name.toLowerCase()) &&
+    requiresRealScreenshot(text)
+  );
+}
+
+function canGenerateSyntheticBroll(segment: PlannedSegment, company: CompanyConfig): boolean {
+  const text = [
+    segment.text,
+    segment.brollPlan?.searchQuery ?? "",
+    segment.brollPlan?.generationPrompt ?? "",
+  ].join(" ");
+
+  if (mentionsProductUiOrPricing(text, company)) {
+    return false;
+  }
+  return true;
+}
+
+function buildSyntheticBrollPrompt(segment: PlannedSegment): string {
+  const plan = segment.brollPlan;
+  const basePrompt = plan?.generationPrompt.trim();
+  if (basePrompt) {
+    return basePrompt;
+  }
+
+  const visualType = plan?.visualType ?? "generated";
+  const subject = [
+    plan?.searchQuery ?? "",
+    segment.text,
+  ].join(" ").replace(/\s+/g, " ").trim();
+
+  const style =
+    "bright TikTok brainrot meme still, exaggerated internet humor, goofy chaotic but readable composition, cinematic vertical crop, saturated mixed colors, playful lighting, funny not scary, not a corporate slide, not a stock photo, not horror, not doom, not demonic, avoid red and orange dominated palettes";
+
+  if (visualType === "company_visual") {
+    return `${style}. A surreal tech-company scene inspired by: ${subject}. Use office towers, money, laptops, hiring chaos, layoffs chaos, or mascot-like symbolism. Make it funny and bright. No real logos and no readable text.`;
+  }
+  if (visualType === "person_visual") {
+    return `${style}. A symbolic scene about a famous tech person or executive moment: ${subject}. Make it caricature-like and metaphorical, not a photorealistic portrait. No readable text.`;
+  }
+  if (visualType === "data_visual") {
+    return `${style}. A visual metaphor for shocking numbers and charts: ${subject}. Use giant floating numbers, arrows, money, screens, and goofy chaos. No readable text.`;
+  }
+  if (visualType === "reaction_meme") {
+    return `${style}. A ridiculous reaction image for this line: ${segment.text}. Confused, shocked, panicking, or mind-blown energy, but comedic and colorful. No readable text.`;
+  }
+  if (visualType === "playbook_visual") {
+    return `${style}. A chaotic visual metaphor for a broken process or confusing playbook: ${subject}. Use flowcharts, doors, folders, checklists, and silly traps. No readable text.`;
+  }
+
+  return `${style}. Visualize this spoken line as an imaginative meme scene: ${segment.text}. No readable text.`;
+}
+
+const GENERIC_CARD_LINE_RE =
+  /^(picture|it|this|that|there|here|peter|stewie|comment|wait|hold on|bro|dude|indeed|precisely|how quaint|pay attention|try not|source proof|data check|the proof|the data|202[0-9])$/i;
+
+function normalizeVisualType(visualType: PlannedBroll["visualType"] | undefined): string {
+  switch (visualType) {
+    case "data_visual":
+    case "chart":
+      return "data_card";
+    case "source_receipt":
+    case "proof":
+    case "proof_card":
+    case "screenshot":
+      return "source_receipt";
+    case "playbook_visual":
+      return "playbook_card";
+    case "reaction_meme":
+      return "reaction_card";
+    default:
+      return String(visualType ?? "none");
+  }
+}
+
+function cleanCardLine(value: string): string | null {
+  const line = value
+    .replace(/^((Peter|Stewie):\s*)/i, "")
+    .replace(/\s+/g, " ")
+    .replace(/[“”"]/g, "")
+    .trim()
+    .replace(/[.!?]+$/g, "");
+
+  if (line.length < 4 || GENERIC_CARD_LINE_RE.test(line)) {
+    return null;
+  }
+  return line.length > 58 ? `${line.slice(0, 55).trim()}...` : line;
+}
+
+function extractSentences(text: string): string[] {
+  return text
+    .replace(/^((Peter|Stewie):\s*)/i, "")
+    .split(/[.!?]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function numericTokens(text: string): string[] {
+  return Array.from(text.matchAll(/\b\d+(?:\.\d+)?\b/g)).map((match) => match[0]);
+}
+
+function hasNonYearNumber(text: string): boolean {
+  return numericTokens(text).some((token) => !/^20\d{2}$/.test(token) && !/^19\d{2}$/.test(token));
+}
+
+function extractDataCardLines(text: string): string[] {
+  if (!hasNonYearNumber(text)) {
+    return [];
+  }
+
+  const sentenceLines = extractSentences(text)
+    .filter((sentence) => /\b\d+(?:\.\d+)?\b/.test(sentence))
+    .map(cleanCardLine)
+    .filter((line): line is string => Boolean(line));
+
+  if (sentenceLines.length > 0) {
+    return Array.from(new Set(sentenceLines)).slice(0, 3);
+  }
+
+  const phraseLines = Array.from(
+    text.matchAll(/\b\d+(?:\.\d+)?\s*(?:thousand|million|billion|percent|dollars|jobs|people|employees|engineers|users|candidates|roles|offers|interviews|applications)?\b/gi),
+  )
+    .map((match) => cleanCardLine(match[0]))
+    .filter((line): line is string => typeof line === "string" && hasNonYearNumber(line));
+
+  return Array.from(new Set(phraseLines)).slice(0, 3);
+}
+
+function extractPlaybookCardLines(text: string): string[] {
+  const lines = extractSentences(text)
+    .filter((sentence) =>
+      /\b(step\s*[1-5]|first|second|third|fourth|fifth|playbook|rule|sequence|process|stage|order|checklist|tracker|reminder|team matching|hiring committee|candidate packet|packet|limbo|matched|interview loop)\b/i.test(sentence),
+    )
+    .map(cleanCardLine)
+    .filter((line): line is string => Boolean(line));
+
+  return Array.from(new Set(lines)).slice(0, 4);
+}
+
+function extractReactionCardLines(text: string): string[] {
+  const reactionLines = extractSentences(text)
+    .filter((sentence) =>
+      /\b(wait|hold on|bro|dude|what|wild|insane|diabolical|terrifying|brutal|stressful|hanging|forget|screwed|cooked|panic|brain|actually)\b/i.test(sentence),
+    )
+    .map(cleanCardLine)
+    .filter((line): line is string => Boolean(line));
+
+  return Array.from(new Set(reactionLines)).slice(0, 2);
+}
+
+function hasProcessSignal(text: string): boolean {
+  return /\b(sequence|process|stage|order|checklist|tracker|reminder|team matching|hiring committee|candidate packet|packet|limbo|matched|interview loop|onsite|screen|rounds?)\b/i.test(text);
+}
+
+function hasCompanySignal(text: string): boolean {
+  return /\b(microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|apple|tesla|salesforce|oracle|bloomberg|visa|bny|github|linkedin|leetcode|faang)\b/i.test(text);
+}
+
+function extractSourceReceiptLines(text: string, query: string): string[] {
+  const source = `${text} ${query}`;
+  const hasReceiptSignal =
+    /\b(github|repo|article|news|report|posting|posted|job posting|website|site|linkedin|glassdoor|reuters|bloomberg|axios|wsj|techcrunch|fortune|usatoday|usa today|microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|sam altman|andrew ng|jensen huang|satya nadella)\b/i.test(source);
+
+  if (!hasReceiptSignal) {
+    return [];
+  }
+
+  const queryLine = cleanCardLine(query);
+  const textLine = extractSentences(text)
+    .map(cleanCardLine)
+    .find((line): line is string => typeof line === "string" && !GENERIC_CARD_LINE_RE.test(line));
+  const lines = [queryLine, textLine].filter((line): line is string => typeof line === "string");
+  return Array.from(new Set(lines)).slice(0, 3);
+}
+
+function resolveCardBroll(segment: PlannedSegment, company: CompanyConfig): {
+  url: string;
+  source: "generated";
+  mediaType: "image";
+  title: string;
+  query?: string;
+} | null {
+  const rawVisualType = segment.brollPlan?.visualType;
+  const source = `${segment.text} ${segment.brollPlan?.searchQuery ?? ""} ${segment.brollPlan?.visualReason ?? ""}`;
+  const visualType =
+    (rawVisualType === "company_visual" || rawVisualType === "person_visual") && hasNonYearNumber(source)
+      ? "data_card"
+      : rawVisualType === "company_visual" || rawVisualType === "person_visual"
+        ? "source_receipt"
+      : rawVisualType === "source_receipt" && hasProcessSignal(source)
+        ? "playbook_card"
+      : normalizeVisualType(rawVisualType);
+  if (
+    visualType !== "data_card" &&
+    visualType !== "source_receipt" &&
+    visualType !== "playbook_card" &&
+    visualType !== "reaction_card" &&
+    visualType !== "chart"
+  ) {
+    return null;
+  }
+
+  if (mentionsProductUiOrPricing(source, company)) {
+    return null;
+  }
+
+  const kind =
+    visualType === "playbook_card"
+      ? "playbook_card"
+      : visualType === "reaction_card"
+        ? "reaction_card"
+      : visualType === "source_receipt"
+        ? "source_receipt"
+        : "data_card";
+  const title =
+    kind === "playbook_card"
+      ? "THE PLAYBOOK"
+      : kind === "reaction_card"
+        ? "PETER.EXE"
+      : kind === "source_receipt"
+        ? "SOURCE RECEIPT"
+        : "DATA SHOCK";
+  const lines =
+    kind === "playbook_card"
+      ? extractPlaybookCardLines(segment.text)
+      : kind === "reaction_card"
+        ? extractReactionCardLines(segment.text)
+      : kind === "source_receipt"
+        ? extractSourceReceiptLines(segment.text, segment.brollPlan?.searchQuery ?? "")
+        : extractDataCardLines(segment.text);
+  const fallbackLines =
+    lines.length > 0
+      ? lines
+      : kind === "playbook_card" && hasProcessSignal(source)
+        ? extractSentences(segment.text).map(cleanCardLine).filter((line): line is string => Boolean(line)).slice(0, 3)
+        : kind === "reaction_card"
+          ? extractSentences(segment.text).map(cleanCardLine).filter((line): line is string => Boolean(line)).slice(0, 2)
+        : kind === "source_receipt" && hasCompanySignal(source)
+          ? [
+              cleanCardLine(segment.brollPlan?.searchQuery ?? ""),
+              cleanCardLine(segment.text),
+            ].filter((line): line is string => Boolean(line)).slice(0, 3)
+          : [];
+  if (fallbackLines.length === 0) {
+    return null;
+  }
+
+  return {
+    url: encodeCardBroll({
+      kind,
+      eyebrow: "INTERVIEW PETER",
+      title,
+      lines: fallbackLines,
+    }),
+    source: "generated",
+    mediaType: "image",
+    title,
+    query: segment.brollPlan?.searchQuery || segment.text,
+  };
+}
+
+function unsafeGeneratedOrSearchVisual(
+  resolved: {
+    url: string;
+    source: "manual" | "brave" | "generated" | "klipy" | "giphy";
+    title?: string;
+    query?: string;
+  },
+  segment: PlannedSegment,
+  company: CompanyConfig,
+): string | null {
+  const visualText = [
+    resolved.url,
+    resolved.title ?? "",
+    resolved.query ?? "",
+    segment.text,
+    segment.brollPlan?.searchQuery ?? "",
+    segment.brollPlan?.generationPrompt ?? "",
+  ].join(" ").toLowerCase();
+
+  const fakeBrandOrDomain =
+    /\binterviewcoder\.(it|com|ai|io|net)\b|\binterview\s+coder\b/.test(visualText);
+  const fakePricing =
+    /\$(9|12|15)\b|\b(9|12|15)\s*(dollars|per month|\/month|month)\b|\b(basic|premium|choose plan|pricing table|limited-time offer|50 percent off)\b/.test(
+      visualText,
+    );
+  const wantsProductUi = mentionsProductUiOrPricing(visualText, company);
+
+  if (fakeBrandOrDomain || fakePricing) {
+    return "visual contains unsafe fake InterviewCoder branding or pricing";
+  }
+  if (resolved.source !== "manual" && wantsProductUi) {
+    return "product UI or pricing visuals must use a real manual screenshot, not generated/search B-roll";
+  }
+  return null;
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
@@ -294,6 +634,9 @@ async function chooseBestImageCandidate(
     if (usedBrollUrls?.has(candidate.imageUrl)) {
       continue;
     }
+    if (looksLikeGenericStockCandidate(candidate)) {
+      continue;
+    }
 
     const downloaded = await fetchImage(candidate.imageUrl);
     if (!downloaded) {
@@ -314,9 +657,15 @@ async function chooseBestImageCandidate(
     "Choose the single best B-roll image for this spoken line.",
     `Line text: ${segment.text}`,
     `Search query: ${segment.brollPlan?.searchQuery ?? ""}`,
+    `Visual role: ${segment.brollPlan?.visualType ?? "none"}`,
     "The image will appear briefly in the top half of a vertical video.",
     "Accept screenshots only when the line is about apps, phones, websites, dashboards, messages, or charts.",
     "Reject blurry, low-quality, heavily watermarked, collaged, or unrelated images.",
+    "Reject generic stock portraits, headache/stress photos, white-background square photos, fake UI, fake pricing, and anything that looks AI-generated.",
+    "Prefer brainrot-native proof visuals: real company logos/headquarters/news photos, real person photos, webpage receipts, charts, GitHub pages, job postings, or concrete data visuals.",
+    "If the visual role is company_visual, the winner must clearly relate to the named company.",
+    "If the visual role is person_visual, the winner must clearly show or identify the named real person.",
+    "If the visual role is data_visual, prefer charts, headline screenshots, or visuals with the relevant number context.",
     "If none are good enough, return an empty winnerId.",
   ].join("\n");
 
@@ -375,9 +724,9 @@ async function chooseBestImageCandidate(
       !winner ||
       !winnerAnalysis ||
       !winnerAnalysis.usable ||
-      winnerAnalysis.relevanceScore < 60 ||
-      winnerAnalysis.visualQualityScore < 45 ||
-      winnerAnalysis.watermarkRiskScore > 55
+      winnerAnalysis.relevanceScore < 72 ||
+      winnerAnalysis.visualQualityScore < 62 ||
+      winnerAnalysis.watermarkRiskScore > 35
     ) {
       return null;
     }
@@ -385,10 +734,10 @@ async function chooseBestImageCandidate(
     return winner;
   } catch (error) {
     console.warn(
-      "[broll] OpenAI verification failed, skipping Brave verification:",
+      "[broll] OpenAI verification failed, skipping image search candidate:",
       error instanceof Error ? error.message : String(error),
     );
-    return prepared[0] ?? null;
+    return null;
   }
 }
 
@@ -462,6 +811,7 @@ async function resolveReactionClipBroll(
 }
 
 async function resolveAutoBroll(
+  company: CompanyConfig,
   segment: PlannedSegment,
   usedBrollUrls?: Set<string>,
 ): Promise<{
@@ -477,8 +827,13 @@ async function resolveAutoBroll(
   if (!plan) {
     return null;
   }
+  if (plan.confidence < 0.45 || plan.visualType === "none") {
+    return null;
+  }
 
-  const preferSearchFirst = shouldPreferSearchBroll(segment);
+  const normalizedVisualType = normalizeVisualType(plan.visualType);
+  const isReactionVisual = normalizedVisualType === "reaction_card";
+  const preferSearchFirst = !isReactionVisual && shouldPreferSearchBroll(segment);
 
   if (!preferSearchFirst) {
     const reactionClip = await resolveReactionClipBroll(segment, usedBrollUrls);
@@ -487,7 +842,7 @@ async function resolveAutoBroll(
     }
   }
 
-  if (plan.searchQuery.trim() !== "") {
+  if (plan.searchQuery.trim() !== "" && !isReactionVisual) {
     try {
       const serpCandidates = await searchSerpApiImages(plan.searchQuery, 6);
       const braveCandidates = await searchBraveImages(plan.searchQuery, 6);
@@ -532,17 +887,22 @@ async function resolveAutoBroll(
     }
   }
 
-  if (plan.generationPrompt.trim() === "") {
+  if (!canGenerateSyntheticBroll(segment, company)) {
     return null;
   }
 
   try {
-    const bytes = await generateImageWithOpenAI(plan.generationPrompt);
+    const syntheticPrompt = buildSyntheticBrollPrompt(segment);
+    const safePrompt = [
+      syntheticPrompt,
+      "Use bright meme colors with blues, greens, yellows, pinks, or purples. Avoid doom, horror, hell, gore, demonic imagery, nightmare expressions, and red/orange dominant palettes. Do not include readable text, real logos, brand offer graphics, product UI, pricing tables, website screenshots, or fake app screens.",
+    ].join(" ");
+    const bytes = await generateImageWithOpenAI(safePrompt);
     if (!validateImageBytes(bytes, "image/png")) {
       console.warn(`[broll] DALL-E image failed validation (${bytes.length}B), skipping B-roll for this segment.`);
       return null;
     }
-    const url = await cacheImageBytes(plan.generationPrompt, bytes, "image/png");
+    const url = await cacheImageBytes(safePrompt, bytes, "image/png");
     return {
       url,
       source: "generated",
@@ -604,7 +964,7 @@ export async function resolveBrollForSegment(params: {
     }
   }
 
-  if (!resolved) {
+  if (!resolved && segment.brollPlan && explicitlyWantsProductScreenshot(segment, company)) {
     const screenshot = await resolveProductScreenshotBroll(company.id, usedBrollUrls);
     if (screenshot) {
       resolved = screenshot;
@@ -612,10 +972,20 @@ export async function resolveBrollForSegment(params: {
   }
 
   if (!resolved && segment.brollPlan) {
-    resolved = await resolveAutoBroll(segment, usedBrollUrls);
+    resolved = await resolveAutoBroll(company, segment, usedBrollUrls);
+  }
+
+  if (!resolved && segment.brollPlan) {
+    resolved = resolveCardBroll(segment, company);
   }
 
   if (!resolved) {
+    return null;
+  }
+
+  const unsafeReason = unsafeGeneratedOrSearchVisual(resolved, segment, company);
+  if (unsafeReason) {
+    console.warn(`[broll] ${unsafeReason}; skipping B-roll for line ${segment.lineNumber}.`);
     return null;
   }
 

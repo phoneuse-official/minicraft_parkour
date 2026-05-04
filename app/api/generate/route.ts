@@ -1,22 +1,27 @@
 import { NextResponse } from "next/server";
 import { execFile } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { getCompanyConfig } from "@/config/brand";
+import { getBackgroundPublicUrl } from "@/config/backgroundVideos";
 import { selectRandomBackgroundVideo } from "@/lib/backgroundSelection";
 import { parseScript, ScriptParseError, normalizeForMatch } from "@/lib/parseScript";
-import { synthesizeSpeech } from "@/lib/elevenlabs";
+import { synthesizeSpeechDetailed } from "@/lib/elevenlabs";
 import { transcribeWords } from "@/lib/whisper";
 import { getCharacter } from "@/config/characters";
 import { INTER_SEGMENT_PAUSE_SEC, resolveSegmentDurationSec } from "@/lib/audioTiming";
-import { toFrameSegments } from "@/lib/toFrameSegments";
+import { captionCoverageReport, toFrameSegments } from "@/lib/toFrameSegments";
+import { alignCaptionWordsToTimings, detectTtsCaptionWarnings, prepareTtsText } from "@/lib/ttsText";
 import { planSegments } from "@/lib/planner";
 import { resolveBrollForSegment } from "@/lib/broll";
 import {
-  GENERATED_DIR,
+  GENERATED_AUDIO_DIR,
+  GENERATED_BACKGROUNDS_DIR,
+  ensureGeneratedDirs,
   generatedAssetUrl,
   getGeneratedPropsPath,
+  writeGeneratedJsonAtomically,
 } from "@/lib/generatedPaths";
 import { updateHistorySelection } from "@/lib/history";
 import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
@@ -27,9 +32,46 @@ import type {
   RenderedSegment,
 } from "@/lib/types";
 
+type GenerateQualityReport = NonNullable<GenerateResponse["qualityReport"]>;
+
 export const dynamic = "force-dynamic";
 
 const execFileAsync = promisify(execFile);
+
+function cardKindFromUrl(url: string): string | null {
+  if (!url.startsWith("card://")) {
+    return null;
+  }
+  try {
+    const raw = url.slice("card://".length);
+    const base64 = raw.replace(/-/g, "+").replace(/_/g, "/");
+    const json = Buffer.from(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="), "base64").toString("utf8");
+    const parsed = JSON.parse(json) as { kind?: unknown; title?: unknown; lines?: unknown };
+    if (typeof parsed.kind === "string") {
+      return parsed.kind;
+    }
+  } catch {
+  }
+  return null;
+}
+
+function isGenericCardUrl(url: string): boolean {
+  if (!url.startsWith("card://")) {
+    return false;
+  }
+  try {
+    const raw = url.slice("card://".length);
+    const base64 = raw.replace(/-/g, "+").replace(/_/g, "/");
+    const json = Buffer.from(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="), "base64").toString("utf8");
+    const parsed = JSON.parse(json) as { title?: unknown; lines?: unknown };
+    const title = typeof parsed.title === "string" ? parsed.title : "";
+    const lines = Array.isArray(parsed.lines) ? parsed.lines.filter((line): line is string => typeof line === "string") : [];
+    const genericLineRe = /^(picture|it|this|that|there|here|peter|stewie|comment|wait|bro|source proof|202[0-9])$/i;
+    return lines.length === 0 || title === "SOURCE PROOF" || lines.some((line) => genericLineRe.test(line.trim()));
+  } catch {
+    return true;
+  }
+}
 
 function validateMp3Bytes(bytes: Buffer): boolean {
   if (bytes.length < 3) return false;
@@ -57,60 +99,57 @@ async function measureMp3DurationSec(filePath: string): Promise<number | null> {
 
 const HIGHLIGHT_COLORS = ["#EF4444", "#22C55E", "#3B82F6", "#F59E0B", "#A855F7"];
 const GENERATE_CONCURRENCY = 3;
+const MAX_BACKGROUND_BYTES = 250_000_000;
 
-function stripJunkTokens(text: string): string {
-  return text
-    .replace(/\bvertical\s*\|\s*(peter|stewie)\b/gi, "")
-    .replace(/\b(peter|stewie)\s*\|\s*vertical\b/gi, "")
-    .replace(/\bcaption\s*\|\s*(peter|stewie)\b/gi, "")
-    .replace(/\b(peter|stewie)\s*\|\s*caption\b/gi, "")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-}
-
-function normalizeSpokenNumbers(text: string): string {
-  return text
-    .replace(/\$\s*(\d+)k\b/gi, "$1 thousand dollars")
-    .replace(/\$\s*(\d+)m\b/gi, "$1 million dollars")
-    .replace(/\b(\d+)k\b/gi, "$1 thousand")
-    .replace(/\b(\d+)m\b/gi, "$1 million")
-    .replace(/\bL\s*(\d+)\b/g, "level $1")
-    .replace(/\b(\d+)\/(\d+)\b/g, "$1 out of $2")
-    .replace(/\b(\d+)%\b/g, "$1 percent")
-    .replace(/\$\s*(\d{1,3})(\d{3})\b/g, "$1 $2 dollars")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-}
-
-function prepareSpokenText(text: string): string {
-  return normalizeSpokenNumbers(stripJunkTokens(text));
-}
-
-/**
- * Whisper often misrecognizes technical terms (e.g. "malloc" → "MALIK").
- * Instead of maintaining a brittle correction map, we use the original script
- * words as the caption text and only take Whisper's word-level *timings*.
- * This aligns script words to Whisper words 1:1 when counts match, and falls
- * back to Whisper text when they don't (e.g. Whisper splits/merges words).
- */
-function alignScriptWords(
-  scriptText: string,
-  whisperWords: Array<{ text: string; start: number; end: number }>,
-): Array<{ text: string; start: number; end: number }> {
-  const scriptTokens = scriptText.split(/\s+/).filter(Boolean);
-
-  if (scriptTokens.length === whisperWords.length) {
-    // 1:1 match — use script text with Whisper timing.
-    return whisperWords.map((w, i) => ({
-      text: scriptTokens[i],
-      start: w.start,
-      end: w.end,
-    }));
+async function cacheBackgroundVideo(
+  background: MainCompositionInputProps["background"],
+): Promise<MainCompositionInputProps["background"]> {
+  if (!background || background.path.startsWith("/generated/")) {
+    return background;
   }
 
-  // Count mismatch — Whisper split or merged words. Fall back to Whisper text
-  // but still try to replace obvious 1:1 segments where we can.
-  return whisperWords.map((w) => ({ ...w }));
+  const remoteUrl = getBackgroundPublicUrl(background.path);
+  if (!remoteUrl) {
+    return background;
+  }
+
+  const fileName = `${background.id}.mp4`;
+  const filePath = path.join(GENERATED_BACKGROUNDS_DIR, fileName);
+  try {
+    await stat(filePath);
+    return {
+      ...background,
+      path: generatedAssetUrl("backgrounds", fileName),
+    };
+  } catch {
+  }
+
+  try {
+    await mkdir(GENERATED_BACKGROUNDS_DIR, { recursive: true });
+    const response = await fetch(remoteUrl, { cache: "no-store" });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const contentLength = Number(response.headers.get("content-length") ?? "0");
+    if (contentLength > MAX_BACKGROUND_BYTES) {
+      throw new Error(`background is too large (${contentLength} bytes)`);
+    }
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length === 0 || bytes.length > MAX_BACKGROUND_BYTES) {
+      throw new Error(`invalid background size (${bytes.length} bytes)`);
+    }
+    await writeFile(filePath, bytes);
+    return {
+      ...background,
+      path: generatedAssetUrl("backgrounds", fileName),
+    };
+  } catch (error) {
+    console.warn(
+      `[generate] Background cache failed for ${background.id}; using bundled fallback background:`,
+      error instanceof Error ? error.message : String(error),
+    );
+    return null;
+  }
 }
 
 function resolveHighlightIndices(
@@ -246,19 +285,29 @@ export async function POST(req: Request) {
       };
 
       try {
-        await mkdir(GENERATED_DIR, { recursive: true });
+        await ensureGeneratedDirs();
         send("progress", { stage: "planning", progress: 0.05 });
 
         const planned = await planSegments(parsed, company);
+        const plannedVisualBeats = planned.filter((segment) => segment.brollPlan !== null).length;
         const rendered: Array<RenderedSegment | null> = new Array(planned.length).fill(null);
         const usedBrollUrls = new Set<string>();
+        const brollSkipped: GenerateQualityReport["brollSkipped"] = [];
+        const ttsNormalizations: GenerateQualityReport["ttsNormalizations"] = [];
+        const captionWarnings: GenerateQualityReport["captionWarnings"] = [];
 
         for (let start = 0; start < planned.length; start += GENERATE_CONCURRENCY) {
           const batch = planned.slice(start, start + GENERATE_CONCURRENCY);
           const batchResults = await Promise.all(
             batch.map(async (segment, batchIndex) => {
               const index = start + batchIndex;
-              const spokenText = prepareSpokenText(segment.text);
+              const preparedText = prepareTtsText(segment.text);
+              if (preparedText.changes.length > 0) {
+                ttsNormalizations.push({
+                  lineNumber: segment.lineNumber,
+                  changes: preparedText.changes,
+                });
+              }
               const character = getCharacter(segment.speaker);
               if (!character) {
                 throw new Error(`Unknown speaker "${segment.speaker}" slipped past planning.`);
@@ -271,15 +320,16 @@ export async function POST(req: Request) {
                 progress: 0.1 + (index / planned.length) * 0.7,
               });
 
-              const mp3 = await synthesizeSpeech({
-                text: spokenText,
+              const speech = await synthesizeSpeechDetailed({
+                text: preparedText.spokenText,
                 voice: character.voice,
               });
+              const mp3 = speech.audio;
 
               const fileName = `seg-${scopedVariantId}-${String(index).padStart(3, "0")}.mp3`;
-              const filePath = path.join(GENERATED_DIR, fileName);
+              const filePath = path.join(GENERATED_AUDIO_DIR, fileName);
               await writeFile(filePath, mp3);
-              const audioUrl = generatedAssetUrl(fileName);
+              const audioUrl = generatedAssetUrl("audio", fileName);
 
               if (!validateMp3Bytes(mp3)) {
                 console.warn(`[generate] TTS returned invalid audio for segment ${index + 1} (${mp3.length}B), skipping segment.`);
@@ -291,8 +341,18 @@ export async function POST(req: Request) {
                 console.warn(`[generate] ffprobe unavailable for ${fileName}, falling back to Whisper-estimated duration`);
               }
 
-              const rawWords = await transcribeWords(mp3);
-              const alignedWords = alignScriptWords(spokenText, rawWords);
+              const timedWords = speech.words ?? await transcribeWords(mp3);
+              const alignedWords = alignCaptionWordsToTimings(
+                preparedText.captionText,
+                timedWords,
+                preparedText.tokenMap,
+              );
+              for (const warning of detectTtsCaptionWarnings(alignedWords)) {
+                captionWarnings.push({
+                  lineNumber: segment.lineNumber,
+                  warning,
+                });
+              }
               const highlightIndices = resolveHighlightIndices(
                 alignedWords,
                 segment.highlightPhrases,
@@ -307,29 +367,36 @@ export async function POST(req: Request) {
                 ? measuredSec + INTER_SEGMENT_PAUSE_SEC
                 : resolveSegmentDurationSec(words);
 
-              send("progress", {
-                stage: "broll",
-                segment: index + 1,
-                total: planned.length,
-                progress: 0.15 + (index / planned.length) * 0.75,
-              });
-
               const broll = body.enableBroll === false
                 ? null
-                : await resolveBrollForSegment({
-                    segment,
-                    words,
-                    durationSec,
-                    company,
-                    usedBrollUrls: new Set(usedBrollUrls),
-                  });
+                : await (async () => {
+                    send("progress", {
+                      stage: "broll",
+                      segment: index + 1,
+                      total: planned.length,
+                      progress: 0.15 + (index / planned.length) * 0.75,
+                    });
+                    return resolveBrollForSegment({
+                      segment,
+                      words,
+                      durationSec,
+                      company,
+                      usedBrollUrls: new Set(usedBrollUrls),
+                    });
+                  })();
+              if (body.enableBroll !== false && segment.brollPlan && !broll) {
+                brollSkipped.push({
+                  lineNumber: segment.lineNumber,
+                  reason: `Skipped ${segment.brollPlan.visualType} B-roll: no safe high-quality visual found.`,
+                });
+              }
 
               return {
                 index,
                 result: {
                   id: segment.id,
                   lineNumber: segment.lineNumber,
-                  text: spokenText,
+                  text: preparedText.captionText,
                   speaker: segment.speaker,
                   speakerSource: segment.speakerSource,
                   highlightPhrases: segment.highlightPhrases,
@@ -357,21 +424,92 @@ export async function POST(req: Request) {
           companyAssetFolder: company.assetFolder,
           background: null,
           segments: rendered.filter((segment): segment is RenderedSegment => segment !== null),
+          qualityReport: {
+            brollSkipped,
+            ttsNormalizations,
+            captionWarnings,
+          },
         };
 
         const frameProps = toFrameSegments(response);
+        const coverage = captionCoverageReport(frameProps);
+        const resolvedBroll = response.segments.filter((segment) => segment.broll !== null);
+        response.qualityReport!.captionWarnings = [
+          ...captionWarnings,
+          ...frameProps.segments.flatMap((segment) =>
+          segment.captionGroups
+            .filter((group) => group.layout.tooDense || group.endFrame - group.startFrame < 18)
+            .map((group) => ({
+              lineNumber: segment.lineNumber,
+              warning: group.layout.tooDense
+                ? `Dense caption group: "${group.text}"`
+                : `Short caption display: "${group.text}"`,
+            })),
+          ),
+          ...(coverage.gapFrames > Math.max(8, Math.round(frameProps.segments.reduce((sum, segment) => sum + segment.durationInFrames, 0) * 0.01))
+            ? [{
+                lineNumber: 0,
+                warning: `Caption coverage low: ${coverage.coveragePercent}% with ${coverage.gapFrames} uncovered frames`,
+              }]
+            : []),
+        ];
+        response.qualityReport!.captionCoverage = coverage;
+        const cardBroll = resolvedBroll.filter((segment) => segment.broll?.url.startsWith("card://"));
+        const genericCardCount = cardBroll.filter((segment) => isGenericCardUrl(segment.broll!.url)).length;
+        const dataVisualCount = resolvedBroll.filter((segment) => {
+          const kind = segment.broll?.url ? cardKindFromUrl(segment.broll.url) : null;
+          return kind === "data_card" || /\b(data|salary|jobs?|layoffs?|percent|dollars?|ranking|headcount)\b/i.test(`${segment.broll?.title ?? ""} ${segment.broll?.query ?? ""}`);
+        }).length;
+        const reactionVisualCount = resolvedBroll.filter((segment) =>
+          segment.broll?.source === "klipy" ||
+          segment.broll?.source === "giphy" ||
+          (segment.broll?.url ? cardKindFromUrl(segment.broll.url) === "reaction_card" : false),
+        ).length;
+        const entityVisualCount = resolvedBroll.filter((segment) =>
+          segment.broll?.source === "brave" &&
+          /\b(microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|github|linkedin|sam altman|andrew ng|company|logo|news|posting|careers)\b/i.test(
+            `${segment.broll.title ?? ""} ${segment.broll.query ?? ""}`,
+          ),
+        ).length;
+        const meaningfulVisualBeats = Math.max(
+          0,
+          resolvedBroll.length - genericCardCount,
+        );
+        const brollQualityScore = Math.max(
+          0,
+          Math.min(
+            100,
+            meaningfulVisualBeats * 22 +
+              entityVisualCount * 8 +
+              dataVisualCount * 8 +
+              reactionVisualCount * 6 -
+              genericCardCount * 40,
+          ),
+        );
+        response.qualityReport!.visualBeats = {
+          planned: plannedVisualBeats,
+          resolved: resolvedBroll.length,
+          fallbackCards: cardBroll.length,
+          meaningfulVisualBeats,
+          genericCardCount,
+          entityVisualCount,
+          dataVisualCount,
+          reactionVisualCount,
+          brollQualityScore,
+        };
         response.background = selectRandomBackgroundVideo({
           companyId: company.id,
           fps: response.fps,
           segments: frameProps.segments,
         });
+        response.background = await cacheBackgroundVideo(response.background);
         const renderProps: MainCompositionInputProps = {
           ...frameProps,
           background: response.background,
         };
 
         const variantPath = getGeneratedPropsPath(company.id, variantId);
-        await writeFile(variantPath, JSON.stringify(renderProps, null, 2));
+        await writeGeneratedJsonAtomically(variantPath, renderProps);
         await updateHistorySelection({
           companyId: company.id,
           sourceUrl: body.sourceUrl ?? null,

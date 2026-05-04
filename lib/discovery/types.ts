@@ -1,6 +1,6 @@
 import type { CompanyId } from "@/config/brand";
 
-export type DiscoveryPlatform = "reddit" | "x" | "linkedin";
+export type DiscoveryPlatform = "reddit" | "x" | "linkedin" | "web";
 export type DiscoveryProviderName = DiscoveryPlatform;
 
 export type CandidatePost = {
@@ -27,6 +27,8 @@ export type CandidatePost = {
     subreddit?: string;
     query?: string;
     handle?: string;
+    verificationLevel?: "verified" | "weakVerified";
+    verificationReason?: string;
   };
   flags: {
     over18?: boolean;
@@ -68,6 +70,10 @@ export type CandidateScores = {
   bridgeable: Record<CompanyId, number>;
   compositeScore: Record<CompanyId, number>;
   reasons: Record<CompanyId, string>;
+  materialGrade?: "A" | "B" | "C" | "D";
+  placementTier?: "A" | "B" | "C" | "D";
+  brandSafety?: "safe" | "review" | "blocked";
+  brandSafetyReason?: string;
 };
 
 export type QueueStatus =
@@ -79,6 +85,55 @@ export type QueueStatus =
   | "rejected"
   | "expired";
 
+export type DriveUploadStatus = "disabled" | "uploaded" | "failed";
+
+export type RenderedDriveMetadata = {
+  driveUploadStatus?: DriveUploadStatus;
+  driveFileId?: string;
+  driveWebViewLink?: string;
+  driveFolderId?: string;
+  driveUploadedAt?: string;
+  driveUploadError?: string;
+};
+
+export type RenderedPublishMetadata = {
+  publishScore?: number;
+  readyToPost?: boolean;
+  publishNotes?: string[];
+};
+
+export type RenderedQualityMetadata = {
+  renderFps?: number | null;
+  renderWarnings?: Array<{
+    code: string;
+    message: string;
+  }>;
+};
+
+export type RenderedScriptMetadata = {
+  keyword?: string;
+  scriptScore?: number;
+  scriptIssues?: string[];
+  viralPotentialScore?: number;
+  viralCandidate?: boolean;
+  visualBeats?: {
+    planned: number;
+    resolved: number;
+    fallbackCards: number;
+    meaningfulVisualBeats?: number;
+    genericCardCount?: number;
+    entityVisualCount?: number;
+    dataVisualCount?: number;
+    reactionVisualCount?: number;
+    brollQualityScore?: number;
+  };
+  captionCoverage?: {
+    coveragePercent: number;
+    gapFrames: number;
+    emptyCaptionSegments: number;
+  };
+};
+
 export type QueueEntry = {
   candidate: CandidatePost;
   scores: CandidateScores;
@@ -86,6 +141,23 @@ export type QueueEntry = {
   statusByCompany: Record<CompanyId, QueueStatus>;
   generatedVariantIds?: Partial<Record<CompanyId, string[]>>;
   renderedFiles?: Partial<Record<CompanyId, Record<string, string>>>;
+  renderedMetadata?: Partial<
+    Record<
+      CompanyId,
+      Record<
+        string,
+        {
+          title?: string;
+          caption?: string;
+          dmTemplate?: string;
+          renderedAt: string;
+        } & RenderedDriveMetadata &
+          RenderedPublishMetadata &
+          RenderedQualityMetadata &
+          RenderedScriptMetadata
+      >
+    >
+  >;
   rejectedReason?: string;
   scoredAt: string;
   updatedAt: string;
@@ -95,12 +167,55 @@ export type QueueEntryDto = Omit<QueueEntry, "candidate" | "renderedFiles"> & {
   candidate: Omit<CandidatePost, "raw">;
   renderedVariantIds?: Partial<Record<CompanyId, string[]>>;
   renderUrls?: Partial<Record<CompanyId, Record<string, string>>>;
+  renderedVideos?: Partial<
+    Record<
+      CompanyId,
+      Array<{
+        variantId: string;
+        renderUrl: string;
+        title?: string;
+        caption?: string;
+        dmTemplate?: string;
+        renderedAt?: string;
+        driveUploadStatus?: DriveUploadStatus;
+        driveFileId?: string;
+        driveWebViewLink?: string;
+        driveFolderId?: string;
+        driveUploadedAt?: string;
+        driveUploadError?: string;
+        publishScore?: number;
+        readyToPost?: boolean;
+        publishNotes?: string[];
+        renderFps?: number | null;
+        renderWarnings?: Array<{
+          code: string;
+          message: string;
+        }>;
+        keyword?: string;
+        scriptScore?: number;
+        scriptIssues?: string[];
+        viralPotentialScore?: number;
+        viralCandidate?: boolean;
+        visualBeats?: {
+          planned: number;
+          resolved: number;
+          fallbackCards: number;
+        };
+        captionCoverage?: {
+          coveragePercent: number;
+          gapFrames: number;
+          emptyCaptionSegments: number;
+        };
+      }>
+    >
+  >;
 };
 
 export type DiscoveryQueueResponse = {
   entries: QueueEntryDto[];
   total: number;
   sortKey: string;
+  outputDir?: string;
 };
 
 export type ProviderSeenState = {
@@ -133,6 +248,7 @@ export type DiscoveryProvider = {
 export type XProviderMode = "apify" | "official" | "disabled";
 export type RedditProviderMode = "official-json" | "oauth" | "disabled";
 export type LinkedinProviderMode = "apify" | "disabled";
+export type WebProviderMode = "brave" | "disabled";
 
 export type DiscoveryConfig = {
   freshnessHours: number;
@@ -165,6 +281,11 @@ export type DiscoveryConfig = {
     mode: LinkedinProviderMode;
     handles: Record<CompanyId, string[]>;
   };
+  web: {
+    mode: WebProviderMode;
+    searchQueries: Record<CompanyId, string[]>;
+    maxResultsPerQuery: number;
+  };
 };
 
 export type DiscoveryUsageLogLine = {
@@ -194,6 +315,7 @@ export type DiscoveryScanSummary = {
       disabled: boolean;
       rateLimited: boolean;
       errors: string[];
+      filterReasons?: Record<string, number>;
     }
   >;
   perCompany: Record<

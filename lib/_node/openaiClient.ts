@@ -1,6 +1,10 @@
 const OPENAI_API_BASE = "https://api.openai.com/v1";
 const DEFAULT_STRUCTURED_MODEL =
   process.env.OPENAI_STRUCTURED_MODEL ?? "gpt-4.1-mini";
+const DEFAULT_TEXT_MODEL =
+  process.env.OPENAI_SCRIPT_MODEL ??
+  process.env.OPENAI_STRUCTURED_MODEL ??
+  "gpt-4.1";
 const DEFAULT_IMAGE_MODEL =
   process.env.OPENAI_IMAGE_GENERATION_MODEL ?? "gpt-image-1-mini";
 
@@ -34,6 +38,14 @@ type StructuredOutputOptions = {
     label: string;
     dataUrl: string;
   }>;
+  model?: string;
+  maxOutputTokens?: number;
+  temperature?: number;
+};
+
+type TextOutputOptions = {
+  prompt: string;
+  system?: string;
   model?: string;
   maxOutputTokens?: number;
   temperature?: number;
@@ -166,6 +178,53 @@ export async function openaiStructuredOutput<T>({
   }
 
   return JSON.parse(text) as T;
+}
+
+export async function openaiText({
+  prompt,
+  system,
+  model = DEFAULT_TEXT_MODEL,
+  maxOutputTokens = 3000,
+  temperature = 0.7,
+}: TextOutputOptions): Promise<string> {
+  const input = system
+    ? [
+        { role: "system", content: [{ type: "input_text", text: system }] },
+        { role: "user", content: [{ type: "input_text", text: prompt }] },
+      ]
+    : [
+        {
+          role: "user",
+          content: [{ type: "input_text", text: prompt }],
+        },
+      ];
+
+  const response = await fetchWithRetry(`${OPENAI_API_BASE}/responses`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${getOpenAIApiKey()}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model,
+      input,
+      max_output_tokens: maxOutputTokens,
+      temperature,
+    }),
+  });
+
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(`OpenAI Responses API failed (${response.status}): ${body}`);
+  }
+
+  const payload = (await response.json()) as ResponseOutput;
+  const text = extractOutputText(payload);
+  if (!text) {
+    throw new Error("OpenAI Responses API returned no text output.");
+  }
+
+  return text;
 }
 
 export async function openaiVisionStructuredOutput<T>({
