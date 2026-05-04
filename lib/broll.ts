@@ -267,25 +267,25 @@ function buildSyntheticBrollPrompt(segment: PlannedSegment): string {
   ].join(" ").replace(/\s+/g, " ").trim();
 
   const style =
-    "bright TikTok brainrot meme still, exaggerated internet humor, goofy chaotic but readable composition, cinematic vertical crop, saturated mixed colors, playful lighting, funny not scary, not a corporate slide, not a stock photo, not horror, not doom, not demonic, avoid red and orange dominated palettes";
+    "balanced short-form B-roll still, comedic editorial style, realistic tech workplace mixed with adult animated sitcom energy, clean composition, natural colors with some punchy accents, funny but not surreal, not a corporate slide, not a stock photo, not horror, not doom, not psychedelic, not acid-trip, not emoji mascot, not giant smiley face, not demonic, avoid red and orange dominated palettes";
 
   if (visualType === "company_visual") {
-    return `${style}. A surreal tech-company scene inspired by: ${subject}. Use office towers, money, laptops, hiring chaos, layoffs chaos, or mascot-like symbolism. Make it funny and bright. No real logos and no readable text.`;
+    return `${style}. A tech-company scene inspired by: ${subject}. Use offices, laptops, recruiters, engineers, money, hiring boards, layoff notices, or city buildings. Keep it semi-realistic or adult animated sitcom style. No real logos and no readable text.`;
   }
   if (visualType === "person_visual") {
-    return `${style}. A symbolic scene about a famous tech person or executive moment: ${subject}. Make it caricature-like and metaphorical, not a photorealistic portrait. No readable text.`;
+    return `${style}. A symbolic scene about a famous tech person or executive moment: ${subject}. Use an office, stage, interview, or press-conference vibe. Make it generic and caricature-like, not a photorealistic fake portrait. No readable text.`;
   }
   if (visualType === "data_visual") {
-    return `${style}. A visual metaphor for shocking numbers and charts: ${subject}. Use giant floating numbers, arrows, money, screens, and goofy chaos. No readable text.`;
+    return `${style}. A visual metaphor for shocking numbers and charts: ${subject}. Use dashboards, charts, money, job boards, screens, and worried workers. Keep numbers implied visually, not as readable text. No readable text.`;
   }
   if (visualType === "reaction_meme") {
-    return `${style}. A ridiculous reaction image for this line: ${segment.text}. Confused, shocked, panicking, or mind-blown energy, but comedic and colorful. No readable text.`;
+    return `${style}. A reaction image for this line: ${segment.text}. Confused, shocked, panicking, or mind-blown adult animated sitcom expression. No readable text.`;
   }
   if (visualType === "playbook_visual") {
-    return `${style}. A chaotic visual metaphor for a broken process or confusing playbook: ${subject}. Use flowcharts, doors, folders, checklists, and silly traps. No readable text.`;
+    return `${style}. A visual metaphor for a broken process or confusing playbook: ${subject}. Use flowcharts, doors, folders, checklists, waiting rooms, and mild absurdity. No readable text.`;
   }
 
-  return `${style}. Visualize this spoken line as an imaginative meme scene: ${segment.text}. No readable text.`;
+  return `${style}. Visualize this spoken line as a comedic but grounded meme scene: ${segment.text}. No readable text.`;
 }
 
 const GENERIC_CARD_LINE_RE =
@@ -895,7 +895,7 @@ async function resolveAutoBroll(
     const syntheticPrompt = buildSyntheticBrollPrompt(segment);
     const safePrompt = [
       syntheticPrompt,
-      "Use bright meme colors with blues, greens, yellows, pinks, or purples. Avoid doom, horror, hell, gore, demonic imagery, nightmare expressions, and red/orange dominant palettes. Do not include readable text, real logos, brand offer graphics, product UI, pricing tables, website screenshots, or fake app screens.",
+      "Use balanced colors: realistic office neutrals with tasteful blues, greens, yellows, or pink accents. Avoid psychedelic backgrounds, hallucination visuals, poison gas vibes, toxic smoke, giant emoji characters, huge smiley faces, doom, horror, hell, gore, demonic imagery, nightmare expressions, and red/orange dominant palettes. Do not include readable text, real logos, brand offer graphics, product UI, pricing tables, website screenshots, or fake app screens.",
     ].join(" ");
     const bytes = await generateImageWithOpenAI(safePrompt);
     if (!validateImageBytes(bytes, "image/png")) {
