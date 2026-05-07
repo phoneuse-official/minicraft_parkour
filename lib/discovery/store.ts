@@ -13,7 +13,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 
-import type { CompanyId } from "@/config/brand";
+import { COMPANY_CONFIGS, type CompanyId } from "@/config/brand";
 import {
   DISCOVERY_BASELINES_PATH,
   DISCOVERY_DATA_DIR,
@@ -79,7 +79,19 @@ async function writeJsonAtomic(filePath: string, value: unknown) {
 }
 
 export async function readQueue(): Promise<QueueEntry[]> {
-  return readJson<QueueEntry[]>(DISCOVERY_QUEUE_PATH, []);
+  const entries = await readJson<QueueEntry[]>(DISCOVERY_QUEUE_PATH, []);
+  return entries.map((entry) => {
+    const next = { ...entry };
+    next.statusByCompany = { ...entry.statusByCompany };
+    for (const companyId of Object.keys(COMPANY_CONFIGS) as CompanyId[]) {
+      next.scores.topicFit[companyId] ??= 0;
+      next.scores.bridgeable[companyId] ??= 0;
+      next.scores.compositeScore[companyId] ??= 0;
+      next.scores.reasons[companyId] ??= "";
+      next.statusByCompany[companyId] ??= "new";
+    }
+    return next;
+  });
 }
 
 export async function writeQueueAtomic(entries: QueueEntry[]) {
@@ -216,10 +228,10 @@ export function defaultScores(): CandidateScores {
   return {
     engagementVelocity: 0,
     hookQuality: 0,
-    topicFit: { interviewcoder: 0, cluely: 0 },
-    bridgeable: { interviewcoder: 0, cluely: 0 },
-    compositeScore: { interviewcoder: 0, cluely: 0 },
-    reasons: { interviewcoder: "", cluely: "" },
+    topicFit: { interviewcoder: 0, cluely: 0, luel: 0 },
+    bridgeable: { interviewcoder: 0, cluely: 0, luel: 0 },
+    compositeScore: { interviewcoder: 0, cluely: 0, luel: 0 },
+    reasons: { interviewcoder: "", cluely: "", luel: "" },
   };
 }
 
@@ -283,6 +295,7 @@ export function mergeCandidates(
       statusByCompany: {
         interviewcoder: "new",
         cluely: "new",
+        luel: "new",
       },
       scoredAt: now,
       updatedAt: now,
@@ -294,10 +307,12 @@ export function mergeCandidates(
       const leftScore = Math.max(
         left.scores.compositeScore.interviewcoder,
         left.scores.compositeScore.cluely,
+        left.scores.compositeScore.luel,
       );
       const rightScore = Math.max(
         right.scores.compositeScore.interviewcoder,
         right.scores.compositeScore.cluely,
+        right.scores.compositeScore.luel,
       );
       return rightScore - leftScore || right.updatedAt.localeCompare(left.updatedAt);
     })
@@ -440,6 +455,7 @@ export function queueEntryToDto(entry: QueueEntry): DiscoveryQueueResponse["entr
       return {
         variantId,
         renderUrl: `/api/render/file?companyId=${companyId}&variantId=${encodeURIComponent(variantId)}`,
+        postTextUrl: `/api/render/file?companyId=${companyId}&variantId=${encodeURIComponent(variantId)}&format=text`,
         title: metadata?.title,
         caption: metadata?.caption,
         dmTemplate: metadata?.dmTemplate,
@@ -462,6 +478,15 @@ export function queueEntryToDto(entry: QueueEntry): DiscoveryQueueResponse["entr
         viralCandidate: metadata?.viralCandidate,
         visualBeats: metadata?.visualBeats,
         captionCoverage: metadata?.captionCoverage,
+        publishingQueuedStatus: metadata?.publishingQueuedStatus,
+        profileSlot: metadata?.profileSlot,
+        backgroundId: metadata?.backgroundId,
+        creativeFingerprint: metadata?.creativeFingerprint,
+        creativeDiversityScore: metadata?.creativeDiversityScore,
+        duplicateRisk: metadata?.duplicateRisk,
+        captionPreset: metadata?.captionPreset,
+        characterPreset: metadata?.characterPreset,
+        brollStyle: metadata?.brollStyle,
       };
     });
   }

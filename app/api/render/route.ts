@@ -2,20 +2,23 @@ import path from "node:path";
 import os from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { copyFile, mkdir, readFile, stat } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, stat } from "node:fs/promises";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
 import { getCompanyConfig } from "@/config/brand";
+import { repairFrameCaptionTimelines } from "@/lib/toFrameSegments";
 import {
   GENERATED_DIR,
   getGeneratedPropsPath,
   getGeneratedRenderPath,
   resolveGeneratedPath,
 } from "@/lib/generatedPaths";
+import { writeRenderedPostTextFile } from "@/lib/renderPostText";
 import {
   isSelectedBackgroundVideo,
   type MainCompositionInputProps,
 } from "@/lib/types";
+import { recordCreativeUsage } from "@/lib/creativeUsageStore";
 import { isSafeVariantId } from "@/lib/variant";
 
 export const dynamic = "force-dynamic";
@@ -33,6 +36,7 @@ const execFileAsync = promisify(execFile);
 
 type G = typeof globalThis & {
   __remotionBundleUrl?: string;
+  __remotionBundleKey?: string;
   __remotionIsRendering?: boolean;
 };
 
@@ -93,6 +97,50 @@ async function loadInputProps(filePath: string): Promise<MainCompositionInputPro
   };
 }
 
+function normalizeInputPropsForCompany(
+  props: MainCompositionInputProps,
+  company: ReturnType<typeof getCompanyConfig>,
+): MainCompositionInputProps {
+  if (!company) {
+    return props;
+  }
+  return {
+    ...props,
+    companyId: company.id,
+    companyAssetFolder: company.assetFolder,
+  };
+}
+
+async function collectLatestMtimeMs(target: string): Promise<number> {
+  const info = await stat(target);
+  if (!info.isDirectory()) {
+    return info.mtimeMs;
+  }
+
+  const entries = await readdir(target, { withFileTypes: true });
+  let latest = info.mtimeMs;
+  for (const entry of entries) {
+    if (entry.name === "node_modules" || entry.name === ".next") {
+      continue;
+    }
+    const childPath = path.join(target, entry.name);
+    latest = Math.max(latest, await collectLatestMtimeMs(childPath));
+  }
+  return latest;
+}
+
+async function getRemotionBundleKey(): Promise<string> {
+  const watchedPaths = [
+    ENTRY_POINT,
+    path.join(process.cwd(), "remotion"),
+    path.join(process.cwd(), "config", "brand.ts"),
+    path.join(process.cwd(), "config", "characters.ts"),
+    path.join(process.cwd(), "lib", "types.ts"),
+  ];
+  const mtimes = await Promise.all(watchedPaths.map((target) => collectLatestMtimeMs(target)));
+  return mtimes.map((mtime) => Math.round(mtime)).join(":");
+}
+
 function generatedUrlToParts(url: string | undefined | null): string[] | null {
   if (!url?.startsWith("/generated/")) {
     return null;
@@ -126,6 +174,51 @@ function collectReferencedGeneratedAssets(
   });
 }
 
+function assetUrlToParts(url: string | undefined | null): string[] | null {
+  if (!url) {
+    return null;
+  }
+  const normalized = url.startsWith("/assets/")
+    ? url.slice("/assets/".length)
+    : url.startsWith("assets/")
+      ? url.slice("assets/".length)
+      : null;
+  if (!normalized) {
+    return null;
+  }
+  return normalized
+    .split("/")
+    .map((part) => decodeURIComponent(part))
+    .filter(Boolean);
+}
+
+function collectReferencedPublicAssets(props: MainCompositionInputProps): string[][] {
+  const assets: string[][] = [["stewie.png"]];
+  assets.push([
+    props.companyAssetFolder,
+    props.companyAssetFolder === "luel" ? "peter.png" : "peter.jpg",
+  ]);
+
+  for (const segment of props.segments) {
+    const brollParts = assetUrlToParts(segment.broll?.url);
+    if (brollParts) assets.push(brollParts);
+  }
+
+  const seen = new Set<string>();
+  return assets.filter((parts) => {
+    if (
+      parts.length === 0 ||
+      parts.some((part) => part === "." || part === ".." || path.isAbsolute(part))
+    ) {
+      return false;
+    }
+    const key = parts.join("/");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 async function syncReferencedGeneratedAssets(
   props: MainCompositionInputProps,
   bundleUrl: string,
@@ -145,13 +238,46 @@ async function syncReferencedGeneratedAssets(
   }
 }
 
+async function syncReferencedPublicAssets(
+  props: MainCompositionInputProps,
+  bundleUrl: string,
+): Promise<void> {
+  const srcAssetsDir = path.join(process.cwd(), "public", "assets");
+  const dstAssetsDir = path.join(bundleUrl, "public", "assets");
+  await mkdir(dstAssetsDir, { recursive: true });
+
+  for (const parts of collectReferencedPublicAssets(props)) {
+    const source = path.join(srcAssetsDir, ...parts);
+    const destination = path.join(dstAssetsDir, ...parts);
+    await stat(source);
+    await mkdir(path.dirname(destination), { recursive: true });
+    await copyFile(source, destination);
+  }
+}
+
 export async function POST(req: Request) {
-  let body: { companyId?: unknown; variantId?: unknown; quality?: "draft" | "final" } = {};
+  let body: {
+    companyId?: unknown;
+    variantId?: unknown;
+    quality?: "draft" | "final";
+    title?: unknown;
+    keyword?: unknown;
+    script?: unknown;
+    caption?: unknown;
+    dmTemplate?: unknown;
+    sourceUrl?: unknown;
+  } = {};
   try {
     body = (await req.json()) as {
       companyId?: unknown;
       variantId?: unknown;
       quality?: "draft" | "final";
+      title?: unknown;
+      keyword?: unknown;
+      script?: unknown;
+      caption?: unknown;
+      dmTemplate?: unknown;
+      sourceUrl?: unknown;
     };
   } catch {
   }
@@ -159,7 +285,7 @@ export async function POST(req: Request) {
   const company = getCompanyConfig(body.companyId);
   if (!company) {
     return Response.json(
-      { error: "`companyId` must be one of: interviewcoder, cluely." },
+      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
       { status: 400 },
     );
   }
@@ -170,10 +296,11 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
+  const variantId = body.variantId;
 
   const quality = body.quality === "draft" ? "draft" : "final";
-  const inputPropsPath = getGeneratedPropsPath(company.id, body.variantId);
-  const outputPath = getGeneratedRenderPath(company.id, body.variantId);
+  const inputPropsPath = getGeneratedPropsPath(company.id, variantId);
+  const outputPath = getGeneratedRenderPath(company.id, variantId);
 
   try {
     await stat(inputPropsPath);
@@ -200,14 +327,18 @@ export async function POST(req: Request) {
       };
 
       try {
-        const inputProps = await loadInputProps(inputPropsPath);
-        if (inputProps.companyId !== company.id) {
+        const rawInputProps = await loadInputProps(inputPropsPath);
+        if (rawInputProps.companyId !== company.id) {
           throw new Error(
-            `Generated props belong to ${inputProps.companyId}, not ${company.id}.`,
+            `Generated props belong to ${rawInputProps.companyId}, not ${company.id}.`,
           );
         }
+        const inputProps = repairFrameCaptionTimelines(
+          normalizeInputPropsForCompany(rawInputProps, company),
+        );
 
-        if (!g.__remotionBundleUrl) {
+        const bundleKey = await getRemotionBundleKey();
+        if (!g.__remotionBundleUrl || g.__remotionBundleKey !== bundleKey) {
           send("progress", { progress: 0, stage: "bundling" });
           g.__remotionBundleUrl = await bundle({
             entryPoint: ENTRY_POINT,
@@ -222,6 +353,7 @@ export async function POST(req: Request) {
               },
             }),
           });
+          g.__remotionBundleKey = bundleKey;
         }
 
         // Sync only the generated assets referenced by this render. Copying the
@@ -229,6 +361,7 @@ export async function POST(req: Request) {
         // common source of Remotion setup timeouts.
         send("progress", { progress: 0.01, stage: "syncing assets" });
         await mkdir(GENERATED_DIR, { recursive: true });
+        await syncReferencedPublicAssets(inputProps, g.__remotionBundleUrl!);
         await syncReferencedGeneratedAssets(inputProps, g.__remotionBundleUrl!);
 
         const envVariables = {
@@ -282,7 +415,34 @@ export async function POST(req: Request) {
                 },
               ]
             : [];
-        send("done", { sizeBytes: size, fps, warnings });
+        recordCreativeUsage({
+          companyId: company.id,
+          variantId,
+          visualStyle: inputProps.visualStyle,
+        });
+        const renderedAt = new Date().toISOString();
+        const postText = await writeRenderedPostTextFile({
+          companyId: company.id,
+          variantId,
+          title: typeof body.title === "string" ? body.title : undefined,
+          keyword: typeof body.keyword === "string" ? body.keyword : undefined,
+          script: typeof body.script === "string" ? body.script : undefined,
+          caption: typeof body.caption === "string" ? body.caption : undefined,
+          dmTemplate: typeof body.dmTemplate === "string" ? body.dmTemplate : undefined,
+          sourceUrl: typeof body.sourceUrl === "string" ? body.sourceUrl : undefined,
+          renderedAt,
+        });
+        send("done", {
+          sizeBytes: size,
+          fps,
+          warnings,
+          visualStyle: inputProps.visualStyle,
+          postTextUrl: `/api/render/file?companyId=${encodeURIComponent(
+            company.id,
+          )}&variantId=${encodeURIComponent(variantId)}&format=text`,
+          videoFilename: postText.videoFilename,
+          keyword: postText.keyword,
+        });
       } catch (error) {
         const message =
           error instanceof Error ? error.message : String(error);

@@ -271,14 +271,23 @@ export function VariantCardGrid({
                       : "Create MP4"}
                 </button>
                 {card.render.kind === "rendered" && (
-                  <a
-                    key={`${card.variant.id}-${card.render.at}`}
-                    href={`/api/render/file?companyId=${companyId}&variantId=${card.variant.id}&t=${card.render.at}`}
-                    download
-                    className="inline-flex items-center justify-center rounded-xl border border-green-400 px-4 py-2 text-sm font-bold text-green-400 transition hover:bg-green-400 hover:text-black"
-                  >
-                    Download video
-                  </a>
+                  <>
+                    <a
+                      key={`${card.variant.id}-${card.render.at}`}
+                      href={`/api/render/file?companyId=${companyId}&variantId=${card.variant.id}&t=${card.render.at}`}
+                      download
+                      className="inline-flex items-center justify-center rounded-xl border border-green-400 px-4 py-2 text-sm font-bold text-green-400 transition hover:bg-green-400 hover:text-black"
+                    >
+                      Download video
+                    </a>
+                    <a
+                      href={`/api/render/file?companyId=${companyId}&variantId=${card.variant.id}&format=text&t=${card.render.at}`}
+                      download
+                      className="inline-flex items-center justify-center rounded-xl border border-zinc-700 px-4 py-2 text-sm font-bold text-zinc-200 transition hover:border-zinc-500 hover:bg-zinc-900"
+                    >
+                      Caption/DM file
+                    </a>
+                  </>
                 )}
               </div>
 

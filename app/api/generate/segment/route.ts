@@ -72,6 +72,18 @@ async function readExistingBackground(
   }
 }
 
+async function readExistingVisualStyle(
+  propsPath: string,
+): Promise<MainCompositionInputProps["visualStyle"]> {
+  try {
+    const raw = await readFile(propsPath, "utf8");
+    const props = JSON.parse(raw) as Partial<MainCompositionInputProps>;
+    return props.visualStyle;
+  } catch {
+    return undefined;
+  }
+}
+
 function resolveHighlightIndices(
   rawWords: Array<{ text: string; start: number; end: number }>,
   phrases: string[],
@@ -133,7 +145,7 @@ export async function PATCH(req: Request) {
   const company = getCompanyConfig(body.companyId);
   if (!company) {
     return NextResponse.json(
-      { error: "`companyId` must be one of: interviewcoder, cluely." },
+      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
       { status: 400 },
     );
   }
@@ -149,6 +161,7 @@ export async function PATCH(req: Request) {
   const scopedVariantId = getCompanyScopedVariantId(company.id, variantId);
   const propsPath = getGeneratedPropsPath(company.id, variantId);
   const existingBackground = await readExistingBackground(propsPath);
+  const existingVisualStyle = await readExistingVisualStyle(propsPath);
 
   const lines = body.script.split(/\r?\n/);
   if (body.lineNumber < 1 || body.lineNumber > lines.length) {
@@ -206,6 +219,7 @@ export async function PATCH(req: Request) {
       preparedText.captionText,
       timedWords,
       preparedText.tokenMap,
+      measuredSec ?? undefined,
     );
     const highlightIndices = resolveHighlightIndices(alignedWords, segment.highlightPhrases);
     const words = alignedWords.map((word, wordIndex) => ({
@@ -223,6 +237,7 @@ export async function PATCH(req: Request) {
       words,
       durationSec,
       usedBrollUrls,
+      visualStyle: existingVisualStyle,
     });
     if (broll?.url) {
       usedBrollUrls.add(broll.url);
@@ -248,6 +263,7 @@ export async function PATCH(req: Request) {
     companyId: company.id,
     companyAssetFolder: company.assetFolder,
     background: existingBackground,
+    visualStyle: existingVisualStyle,
     segments: rendered,
   };
   await writeGeneratedJsonAtomically(propsPath, toFrameSegments(response));

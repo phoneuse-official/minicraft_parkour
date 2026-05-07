@@ -36,10 +36,11 @@ const TRUSTED_WEAK_HOSTS = [
   "gallup.com",
   "mckinsey.com",
   "levels.fyi",
+  "luel.ai",
 ];
 
 const KNOWN_ENTITY_PATTERN =
-  /\b(Google|Meta|OpenAI|Anthropic|Nvidia|Microsoft|Amazon|Apple|Salesforce|Atlassian|xAI|LinkedIn|Reddit|LeetCode|CoderPad|HackerRank|Purdue|Stanford|MIT|FAANG|Andrew Ng|Jensen Huang|Sam Altman|Satya Nadella|Reuters|Bloomberg|Fortune|CNBC|AP)\b/i;
+  /\b(Google|Meta|OpenAI|Anthropic|Nvidia|Microsoft|Amazon|Apple|Salesforce|Atlassian|xAI|LinkedIn|Reddit|LeetCode|CoderPad|HackerRank|Purdue|Stanford|MIT|FAANG|Andrew Ng|Jensen Huang|Sam Altman|Satya Nadella|Reuters|Bloomberg|Fortune|CNBC|AP|Luel|Scale AI|Hugging Face|Databricks|Getty|Shutterstock|Adobe)\b/i;
 
 const REMOVED_PATTERNS = [
   /removed_by_moderator/i,

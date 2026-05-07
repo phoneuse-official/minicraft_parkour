@@ -9,7 +9,7 @@ import {
   useVideoConfig,
 } from "remotion";
 import { Gif } from "@remotion/gif";
-import type { FrameBroll } from "@/lib/types";
+import type { CreativeVisualStyle, FrameBroll } from "@/lib/types";
 
 type CardBrollPayload = {
   kind: "data_card" | "source_receipt" | "playbook_card" | "reaction_card";
@@ -51,7 +51,10 @@ function parseCardBroll(url: string): CardBrollPayload | null {
  * Top-half B-roll image popup. It only renders during the configured
  * sub-window inside the current segment.
  */
-export const BRollLayer: React.FC<{ broll: FrameBroll }> = ({ broll }) => {
+export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVisualStyle }> = ({
+  broll,
+  visualStyle,
+}) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -81,18 +84,21 @@ export const BRollLayer: React.FC<{ broll: FrameBroll }> = ({ broll }) => {
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
   );
   const scale = introScale;
+  const brollStyle = visualStyle?.brollStyle ?? "mixed-fast";
+  const motionPreset = visualStyle?.motionPreset ?? "subtle-zoom";
   const impactShake =
-    localFrame < 10 && cardLikeUrl(broll.url)
-      ? Math.sin(localFrame * 1.7) * interpolate(localFrame, [0, 10], [5, 0], {
+    localFrame < 10 && (cardLikeUrl(broll.url) || motionPreset === "pop-shake")
+      ? Math.sin(localFrame * 1.7) * interpolate(localFrame, [0, 10], [motionPreset === "pop-shake" ? 8 : 5, 0], {
           extrapolateRight: "clamp",
         })
       : 0;
 
   const card = parseCardBroll(broll.url);
   const src = broll.url.startsWith("/") ? broll.url.slice(1) : broll.url;
+  const isLocalReactionAsset = /(^|\/)assets\/reactions\//.test(broll.url);
   const isScreenshot =
     Boolean(card) ||
-    broll.source === "manual" ||
+    (broll.source === "manual" && !isLocalReactionAsset) ||
     /\b(screenshot|website|dashboard|github|repo|chart|pricing|app|ui)\b/i.test(
       `${broll.title ?? ""} ${broll.query ?? ""}`,
     );
@@ -104,6 +110,56 @@ export const BRollLayer: React.FC<{ broll: FrameBroll }> = ({ broll }) => {
     borderRadius: 14,
     transform: isScreenshot ? undefined : `translateX(${translateX}px) scale(${kenBurnsScale})`,
   };
+  const frameConfig =
+    brollStyle === "editorial-real"
+      ? {
+          width: "86%",
+          height: "40%",
+          paddingTop: 86,
+          border: "3px solid rgba(255,255,255,0.34)",
+          background: "rgba(6, 8, 12, 0.88)",
+          radius: 12,
+          rotate: -0.4,
+        }
+      : brollStyle === "familyguy-cartoon"
+        ? {
+            width: "84%",
+            height: "41%",
+            paddingTop: 70,
+            border: "5px solid rgba(250, 204, 21, 0.88)",
+            background: "rgba(10, 12, 16, 0.86)",
+            radius: 22,
+            rotate: 0.8,
+          }
+        : brollStyle === "meme-reaction"
+          ? {
+              width: "82%",
+              height: "38%",
+              paddingTop: 92,
+              border: "5px solid rgba(251, 113, 133, 0.82)",
+              background: "rgba(10, 8, 14, 0.84)",
+              radius: 26,
+              rotate: Math.sin(localFrame * 0.12) * 1.2,
+            }
+          : brollStyle === "data-heavy"
+            ? {
+                width: "90%",
+                height: "39%",
+                paddingTop: 72,
+                border: "4px solid rgba(52, 211, 153, 0.82)",
+                background: "rgba(3, 14, 12, 0.9)",
+                radius: 14,
+                rotate: 0,
+              }
+            : {
+                width: "88%",
+                height: "42%",
+                paddingTop: 70,
+                border: "4px solid rgba(255, 215, 0, 0.78)",
+                background: "rgba(8, 8, 10, 0.88)",
+                radius: 18,
+                rotate: Math.sin(localFrame * 0.08) * 0.5,
+              };
 
   const renderMedia = () => {
     if (card) {
@@ -302,23 +358,23 @@ export const BRollLayer: React.FC<{ broll: FrameBroll }> = ({ broll }) => {
       style={{
         justifyContent: "flex-start",
         alignItems: "center",
-        paddingTop: 70,
+        paddingTop: frameConfig.paddingTop,
         pointerEvents: "none",
       }}
     >
       <div
         style={{
-          transform: `translateX(${impactShake}px) scale(${scale})`,
+          transform: `translateX(${impactShake}px) rotate(${frameConfig.rotate}deg) scale(${scale})`,
           opacity: outroOpacity,
-          borderRadius: 18,
-          width: "88%",
-          height: "42%",
+          borderRadius: frameConfig.radius,
+          width: frameConfig.width,
+          height: frameConfig.height,
           display: "flex",
           justifyContent: "center",
           alignItems: "center",
           overflow: "hidden",
-          background: "rgba(8, 8, 10, 0.88)",
-          border: "4px solid rgba(255, 215, 0, 0.78)",
+          background: frameConfig.background,
+          border: frameConfig.border,
           boxShadow: "0 18px 45px rgba(0,0,0,0.58)",
           padding: isScreenshot ? 14 : 0,
         }}

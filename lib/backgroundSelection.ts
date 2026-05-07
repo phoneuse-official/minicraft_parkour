@@ -2,6 +2,10 @@ import "server-only";
 
 import { BACKGROUND_VIDEOS } from "@/config/backgroundVideos";
 import type { CompanyId } from "@/config/brand";
+import {
+  backgroundPenalty,
+  type CreativeUsageRecord,
+} from "@/lib/creativeDiversity";
 import { getCompositionDurationFrames } from "@/lib/compositionTiming";
 import type { FrameSegment, SelectedBackgroundVideo } from "@/lib/types";
 
@@ -15,6 +19,8 @@ export function selectRandomBackgroundVideo(params: {
   companyId: CompanyId;
   fps: number;
   segments: FrameSegment[];
+  profileSlot?: number;
+  recentUsage?: CreativeUsageRecord[];
 }): SelectedBackgroundVideo | null {
   if (BACKGROUND_VIDEOS.length === 0) {
     return null;
@@ -60,20 +66,78 @@ export function selectRandomBackgroundVideo(params: {
     return null;
   }
 
-  const background = randomItem(eligibleBackgrounds);
-  const usableStartSec = background.usableStartSec ?? 0;
-  const usableEndSec = background.usableEndSec ?? background.durationSec;
-  const maxStartSec = usableEndSec - requiredSec;
-  const startSec =
-    usableStartSec + Math.random() * Math.max(0, maxStartSec - usableStartSec);
+  const sampled = eligibleBackgrounds.map((background) => {
+    const usableStartSec = background.usableStartSec ?? 0;
+    const usableEndSec = background.usableEndSec ?? background.durationSec;
+    const maxStartSec = usableEndSec - requiredSec;
+    const startSec =
+      usableStartSec + Math.random() * Math.max(0, maxStartSec - usableStartSec);
+    const penalty =
+      typeof params.profileSlot === "number"
+        ? backgroundPenalty({
+            companyId: params.companyId,
+            profileSlot: params.profileSlot,
+            background,
+            startSec,
+            recentUsage: params.recentUsage,
+          })
+        : 0;
+    return { background, startSec, penalty };
+  });
+
+  const lowestPenalty = Math.min(...sampled.map((item) => item.penalty));
+  const bestCandidates = sampled.filter((item) => item.penalty === lowestPenalty);
+  const { background, startSec, penalty } = randomItem(bestCandidates);
 
   console.info(
-    `Background pick: ${background.id} startSec=${startSec.toFixed(1)} eligible=${eligibleBackgrounds.length}/${BACKGROUND_VIDEOS.length} company=${params.companyId}`,
+    `Background pick: ${background.id} startSec=${startSec.toFixed(1)} penalty=${penalty} eligible=${eligibleBackgrounds.length}/${BACKGROUND_VIDEOS.length} company=${params.companyId}`,
   );
 
   return {
     id: background.id,
     path: background.path,
     startSec,
+  };
+}
+
+export function selectStandardBackgroundVideo(params: {
+  companyId: CompanyId;
+  fps: number;
+  segments: FrameSegment[];
+}): SelectedBackgroundVideo | null {
+  if (BACKGROUND_VIDEOS.length === 0) {
+    return null;
+  }
+
+  const compositionDurationFrames = getCompositionDurationFrames(params.segments);
+  const requiredSec =
+    compositionDurationFrames / params.fps + BACKGROUND_SAFETY_MARGIN_SEC;
+
+  const eligibleBackgrounds = BACKGROUND_VIDEOS
+    .filter((background) => {
+      if (!background.companies) {
+        return true;
+      }
+      return background.companies.includes(params.companyId);
+    })
+    .filter((background) => {
+      const usableStartSec = background.usableStartSec ?? 0;
+      const usableEndSec = background.usableEndSec ?? background.durationSec;
+      return usableStartSec < usableEndSec && usableEndSec - usableStartSec >= requiredSec;
+    })
+    .sort((left, right) => left.id.localeCompare(right.id));
+
+  const background = eligibleBackgrounds[0];
+  if (!background) {
+    console.warn(
+      `No standard background eligible for ${params.companyId} at ${requiredSec.toFixed(1)}s; falling back.`,
+    );
+    return null;
+  }
+
+  return {
+    id: background.id,
+    path: background.path,
+    startSec: background.usableStartSec ?? 0,
   };
 }

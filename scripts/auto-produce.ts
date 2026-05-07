@@ -1,6 +1,6 @@
 import { runAutoProduce } from "@/lib/autoProduceClient";
 
-type CompanyId = "interviewcoder" | "cluely";
+type CompanyId = "interviewcoder" | "cluely" | "luel";
 
 function argValue(name: string): string | undefined {
   return process.argv
@@ -13,7 +13,10 @@ function argValue(name: string): string | undefined {
 
 function companyArg(): CompanyId {
   const value = argValue("company");
-  return value === "cluely" ? "cluely" : "interviewcoder";
+  if (value === "cluely" || value === "luel") {
+    return value;
+  }
+  return "interviewcoder";
 }
 
 async function main() {

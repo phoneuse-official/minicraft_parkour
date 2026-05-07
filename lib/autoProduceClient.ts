@@ -8,11 +8,12 @@ import {
   uploadRenderedVideoToDrive,
   type DriveUploadOutcome,
 } from "@/lib/googleDrive";
+import { enqueueReadyRenderedVideos } from "@/lib/iphonePublishing";
 import { gradeSourceQuality } from "@/lib/sourceQuality";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import type { GenerateResponse } from "@/lib/types";
 
-type CompanyId = "interviewcoder" | "cluely";
+type CompanyId = "interviewcoder" | "cluely" | "luel";
 export type AutoProduceMode = "fast" | "quality";
 type RenderFailureKind = "recoverable" | "unrecoverable";
 type RenderFailureReason =
@@ -33,6 +34,9 @@ type RenderDonePayload = {
   sizeBytes?: number;
   fps?: number | null;
   warnings?: RenderWarning[];
+  postTextUrl?: string;
+  videoFilename?: string;
+  keyword?: string;
 };
 
 const DRIVE_DISABLED_REASON = "Google Drive upload disabled. Set GOOGLE_DRIVE_UPLOAD_ENABLED=true to enable it.";
@@ -131,6 +135,7 @@ export type AutoProduceOptions = {
   scanFirst?: boolean;
   renderQuality?: "draft" | "final";
   productionMode?: AutoProduceMode;
+  scanResetFirst?: boolean;
   onProgress?: (event: AutoProduceProgress) => void | Promise<void>;
 };
 
@@ -171,9 +176,10 @@ export type AutoProduceResult = {
   rendered: Array<{
     candidateId: string;
     sourceUrl: string;
-    variantId: string;
-    renderUrl: string;
-    title?: string;
+	    variantId: string;
+	    renderUrl: string;
+	    postTextUrl?: string;
+	    title?: string;
     caption?: string;
     dmTemplate?: string;
     driveUploadStatus?: "disabled" | "uploaded" | "failed";
@@ -202,12 +208,34 @@ export type AutoProduceResult = {
       dataVisualCount?: number;
       reactionVisualCount?: number;
       brollQualityScore?: number;
+      brollDistribution?: {
+        totalDurationSec: number;
+        beatStartsSec: number[];
+        firstBeatSec?: number;
+        lastBeatSec?: number;
+        maxGapSeconds: number;
+        frontLoaded: boolean;
+      };
+      maxVisualGapSeconds?: number;
+      brollStyleWarnings?: string[];
     };
     captionCoverage?: {
       coveragePercent: number;
       gapFrames: number;
       emptyCaptionSegments: number;
     };
+    publishingQueuedStatus?: "not_applicable" | "requested" | "failed";
+    profileSlot?: number;
+    backgroundId?: string | null;
+    creativeFingerprint?: string;
+    creativeDiversityScore?: number;
+    duplicateRisk?: {
+      level: "low" | "medium" | "high";
+      reasons: string[];
+    };
+    captionPreset?: string;
+    characterPreset?: string;
+    brollStyle?: string;
   }>;
   skipped: Array<{
     candidateId: string;
@@ -579,7 +607,7 @@ function dedupeEntriesByTopic(entries: QueueEntryDto[]): QueueEntryDto[] {
 function detectBrandReview(entry: QueueEntryDto): string | null {
   const text = `${entry.candidate.title ?? ""} ${entry.candidate.text}`.toLowerCase();
   const namesProduct =
-    /\b(interview coder|interviewcoder|cluely|final round ai|finalround ai|finalroundai|linkjob|ultracode|natively|interview copilot|ai copilot|ai coding assistant|coding interview assistant)\b/.test(text);
+    /\b(interview coder|interviewcoder|cluely|luel|luel ai|luel\.ai|final round ai|finalround ai|finalroundai|linkjob|ultracode|natively|interview copilot|ai copilot|ai coding assistant|coding interview assistant)\b/.test(text);
   const makesDetectionClaim =
     /\b(detectable|detected|undetectable|detection|caught|flagged|banned|proof|exposed|scam|cheat|cheating|anti-cheat|anti cheating|proctoring|bypass|stealth|invisible|fooled|surveillance|replayable logs)\b/.test(text);
   const strongNegative =
@@ -605,6 +633,7 @@ function detectBrandReview(entry: QueueEntryDto): string | null {
 function evaluateVariantPublishability(
   entry: QueueEntryDto,
   variant: Extract<ViralRewriteResponse, { kind: "accepted" }>["variants"][number],
+  companyId: CompanyId,
 ): string | null {
   const script = variant.script.toLowerCase();
   const caption = (variant.caption ?? "").toLowerCase();
@@ -621,12 +650,20 @@ function evaluateVariantPublishability(
   if (/\bcheat\s+code\b/.test(caption) || /\bcheat\s+code\b/.test(script)) {
     return "Publishability gate: caption or script uses unsafe 'cheat code' framing.";
   }
+  if (
+    companyId === "luel" &&
+    /\b(guaranteed payout|guaranteed income|get rich|easy money|passive income|no work|secret cash|instant cash|scrape private data|bypass copyright|stolen data|stolen content)\b/.test(
+      allText,
+    )
+  ) {
+    return "Publishability gate: Luel output sounds spammy or legally unsafe.";
+  }
 
   const tier = entry.scores.placementTier;
   const videoMentionsProduct =
     /\b(interviewcoder|interview coder|interviewcoder discount|discount code|interviewpeter20)\b/.test(script) ||
     /\b(interviewcoder|interview coder)\b/.test(caption);
-  if ((tier === "A" || tier === "D") && videoMentionsProduct) {
+  if (companyId === "interviewcoder" && (tier === "A" || tier === "D") && videoMentionsProduct) {
     return `Publishability gate: placement tier ${tier} should not hard-sell InterviewCoder in the video or caption.`;
   }
 
@@ -636,6 +673,7 @@ function evaluateVariantPublishability(
 function scoreRenderedPublishability(
   entry: QueueEntryDto,
   variant: Extract<ViralRewriteResponse, { kind: "accepted" }>["variants"][number],
+  companyId: CompanyId,
 ): { publishScore: number; readyToPost: boolean; publishNotes: string[] } {
   const notes: string[] = [];
   let score = 100;
@@ -676,18 +714,28 @@ function scoreRenderedPublishability(
     notes.push("DM may be too thin");
   }
 
-  if (/\b(interviewcoder|interview coder)\b/.test(caption)) {
+  if (companyId === "interviewcoder" && /\b(interviewcoder|interview coder)\b/.test(caption)) {
     score -= 5;
     notes.push("caption mentions product");
   }
 
   if (
+    companyId === "interviewcoder" &&
     /\b(remote work|loneliness|unemployment|labor misalignment|career decision|physical job|fedex)\b/.test(
       source,
     )
   ) {
     score -= 12;
     notes.push("source pain is not directly interview-specific");
+  }
+  if (
+    companyId === "luel" &&
+    !/\b(data|dataset|datasets|training data|rights|license|licensed|cleared|creator|contributor|multimodal|scraping|copyright|model training|ai model|enterprise procurement)\b/.test(
+      `${source}\n${script}\n${dm}`,
+    )
+  ) {
+    score -= 15;
+    notes.push("source is not clearly tied to the AI data supply chain");
   }
 
   if (/\b(cheat|cheating|undetectable|detectable|bypass|stealth)\b/.test(`${script}\n${caption}\n${dm}`)) {
@@ -696,11 +744,14 @@ function scoreRenderedPublishability(
   }
 
   const hasProductPath =
-    /\b(interviewcoder|interview coder|interviewpeter20|discount)\b/.test(dm) ||
-    /\b(interviewcoder|interview coder|interviewpeter20|discount)\b/.test(script);
+    companyId === "luel"
+      ? /\b(luel|rights-cleared|dataset checklist|training data marketplace|https:\/\/www\.luel\.ai)\b/.test(dm) ||
+        /\b(luel|rights-cleared|dataset marketplace|training data marketplace)\b/.test(script)
+      : /\b(interviewcoder|interview coder|interviewpeter20|discount)\b/.test(dm) ||
+        /\b(interviewcoder|interview coder|interviewpeter20|discount)\b/.test(script);
   if (!hasProductPath) {
     score -= 10;
-    notes.push("no InterviewCoder conversion path");
+    notes.push(`no ${companyId === "luel" ? "Luel" : "InterviewCoder"} conversion path`);
   }
 
   const publishScore = Math.max(0, Math.min(100, Math.round(score)));
@@ -711,7 +762,8 @@ function scoreRenderedPublishability(
       !notes.some((note) => (
         note.includes("unsafe") ||
         note.includes("below normal auto threshold") ||
-        note.includes("not directly interview-specific")
+        note.includes("not directly interview-specific") ||
+        note.includes("not clearly tied")
       )),
     publishNotes: notes,
   };
@@ -907,7 +959,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
   }
 
   if (options.scanFirst !== false) {
-    await scanFresh(true);
+    await scanFresh(options.scanResetFirst !== false);
   }
 
   const queueLimit =
@@ -1093,7 +1145,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
       }
 
       for (const [index, variant] of renderableVariants.entries()) {
-        const publishabilityReason = evaluateVariantPublishability(entry, variant);
+        const publishabilityReason = evaluateVariantPublishability(entry, variant, options.companyId);
         if (publishabilityReason) {
           pushSkipped(entry.candidate.id, publishabilityReason, "brand_safety");
           await emit({
@@ -1321,6 +1373,8 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
           postText: entry.candidate.text,
           variantId,
           enableBroll,
+          sourcePlatform: entry.candidate.platform,
+          creativeMode: "diverse",
         }, async (_event, payload) => {
           const progress = payload as Partial<{ progress: number; stage: string }>;
           if (typeof progress.progress === "number") {
@@ -1378,6 +1432,12 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
             companyId: options.companyId,
             variantId,
             quality: effectiveRenderQuality,
+            title: variant.title,
+            keyword: variant.keyword,
+            script: variant.script,
+            caption: variant.caption,
+            dmTemplate: variant.dmTemplate,
+            sourceUrl: entry.candidate.url,
           }, async (_event, payload) => {
             const progress = payload as Partial<{ progress: number; stage: string }>;
             if (typeof progress.progress === "number") {
@@ -1515,9 +1575,10 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
               companyId: options.companyId,
               variantId: renderedVariantId,
               filePath: localRenderPath,
-              sourceUrl: entry.candidate.url,
-              title: variant.title,
-              caption: variant.caption,
+	              sourceUrl: entry.candidate.url,
+	              title: variant.title,
+	              keyword: variant.keyword,
+	              caption: variant.caption,
               dmTemplate: variant.dmTemplate,
               createdAt: renderedAt,
             });
@@ -1550,11 +1611,15 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         });
       }
 
-      const publishability = scoreRenderedPublishability(entry, variant);
+      const publishability = scoreRenderedPublishability(entry, variant, options.companyId);
       const renderWarnings = lastRenderPayload.warnings ?? [];
       const generateQuality = (lastGeneratePayload as GenerateResponse | undefined)?.qualityReport;
+      const visualStyle = (lastGeneratePayload as GenerateResponse | undefined)?.visualStyle;
       const visualBeats = generateQuality?.visualBeats;
       const captionCoverage = generateQuality?.captionCoverage;
+      const duplicateRisk = visualStyle?.duplicateRisk ?? generateQuality?.creativeDiversity?.duplicateRisk;
+      const brollStyleWarnings = visualBeats?.brollStyleWarnings ?? [];
+      const maxVisualGapSeconds = visualBeats?.maxVisualGapSeconds;
       const qualityNotes = [
         productionMode === "quality" && visualBeats && visualBeats.resolved < 3
           ? `Quality visual beat warning: ${visualBeats.resolved}/3 resolved`
@@ -1568,8 +1633,21 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         productionMode === "quality" && visualBeats && (visualBeats.brollQualityScore ?? 100) < 65
           ? `B-roll quality warning: score ${visualBeats.brollQualityScore}`
           : "",
-        captionCoverage && (captionCoverage.coveragePercent < 99 || captionCoverage.emptyCaptionSegments > 0)
+        productionMode === "quality" && typeof maxVisualGapSeconds === "number" && maxVisualGapSeconds > 15
+          ? `B-roll distribution warning: ${Math.round(maxVisualGapSeconds)}s max visual gap`
+          : "",
+        productionMode === "quality" && brollStyleWarnings.length > 0
+          ? `B-roll style warning: ${brollStyleWarnings.slice(0, 2).join(" ")}`
+          : "",
+        captionCoverage && (
+          captionCoverage.coveragePercent < 100 ||
+          captionCoverage.gapFrames > 0 ||
+          captionCoverage.emptyCaptionSegments > 0
+        )
           ? `Caption coverage warning: ${captionCoverage.coveragePercent}% coverage, ${captionCoverage.gapFrames} gap frames`
+          : "",
+        duplicateRisk?.level === "high"
+          ? `Creative duplicate risk: ${duplicateRisk.reasons.slice(0, 2).join("; ")}`
           : "",
         variant.viralCandidate !== true
           ? `Viral candidate gate: score ${variant.viralPotentialScore ?? variant.scriptQualityReport?.viralPotentialScore ?? "unknown"}`
@@ -1607,15 +1685,42 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
           viralCandidate: variant.viralCandidate,
           visualBeats,
           captionCoverage,
+          profileSlot: visualStyle?.profileSlot,
+          backgroundId: visualStyle?.backgroundId,
+          creativeFingerprint: visualStyle?.creativeFingerprint,
+          creativeDiversityScore: visualStyle?.creativeDiversityScore,
+          duplicateRisk: visualStyle?.duplicateRisk,
+          captionPreset: visualStyle?.captionPreset,
+          characterPreset: visualStyle?.characterPreset,
+          brollStyle: visualStyle?.brollStyle,
+          publishingQueuedStatus:
+            readyToPost && driveUpload.status === "uploaded" ? "requested" : "not_applicable",
           ...driveMetadata,
         }),
       });
+
+      const publishingQueuedStatus: "not_applicable" | "requested" | "failed" =
+        readyToPost && driveUpload.status === "uploaded" ? "requested" : "not_applicable";
+      if (readyToPost && driveUpload.status === "uploaded") {
+        void enqueueReadyRenderedVideos({
+          companyId: options.companyId,
+          limit: 15,
+        }).catch((error) => {
+          console.warn(
+            "[autoProduce] iPhone publishing enqueue failed:",
+            error instanceof Error ? error.message : String(error),
+          );
+        });
+      }
 
       result.rendered.push({
         candidateId: entry.candidate.id,
         sourceUrl: entry.candidate.url,
         variantId: renderedVariantId,
         renderUrl: `/api/render/file?companyId=${options.companyId}&variantId=${renderedVariantId}`,
+        postTextUrl:
+          lastRenderPayload.postTextUrl ??
+          `/api/render/file?companyId=${options.companyId}&variantId=${renderedVariantId}&format=text`,
         title: variant.title,
         caption: variant.caption,
         dmTemplate: variant.dmTemplate,
@@ -1631,6 +1736,15 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         viralCandidate: variant.viralCandidate,
         visualBeats,
         captionCoverage,
+        profileSlot: visualStyle?.profileSlot,
+        backgroundId: visualStyle?.backgroundId,
+        creativeFingerprint: visualStyle?.creativeFingerprint,
+        creativeDiversityScore: visualStyle?.creativeDiversityScore,
+        duplicateRisk: visualStyle?.duplicateRisk,
+        captionPreset: visualStyle?.captionPreset,
+        characterPreset: visualStyle?.characterPreset,
+        brollStyle: visualStyle?.brollStyle,
+        publishingQueuedStatus,
         ...driveMetadata,
       });
       result.remainingRenders = Math.max(0, maxRenders - result.rendered.length);

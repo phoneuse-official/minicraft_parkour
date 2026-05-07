@@ -281,48 +281,233 @@ function mapCaptionTokensToSpokenTiming(
   return words;
 }
 
+function maxPauseAfterToken(text: string): number {
+  if (/[.!?]$/.test(text)) {
+    return 0.52;
+  }
+  if (/[,;:]$/.test(text)) {
+    return 0.32;
+  }
+  return 0.18;
+}
+
+function repairTimedWordsForCaption(
+  timedWords: Array<{ text: string; start: number; end: number }>,
+  maxDurationSec?: number,
+): Array<{ text: string; start: number; end: number }> {
+  const cleaned = timedWords
+    .filter((word) => Number.isFinite(word.start) && Number.isFinite(word.end))
+    .map((word) => ({
+      text: word.text,
+      start: Math.max(0, word.start),
+      end: Math.max(Math.max(0, word.start) + 0.04, word.end),
+    }));
+
+  if (cleaned.length <= 1) {
+    return cleaned;
+  }
+
+  const repaired: Array<{ text: string; start: number; end: number }> = [];
+  let accumulatedShift = 0;
+  for (const word of cleaned) {
+    let start = Math.max(0, word.start - accumulatedShift);
+    let end = Math.max(start + 0.04, word.end - accumulatedShift);
+    const previous = repaired[repaired.length - 1];
+
+    if (previous) {
+      const gap = start - previous.end;
+      const allowedGap = maxPauseAfterToken(previous.text);
+      if (gap > allowedGap) {
+        const shift = gap - allowedGap;
+        accumulatedShift += shift;
+        start -= shift;
+        end -= shift;
+      }
+
+      if (start < previous.end) {
+        const duration = Math.max(0.04, end - start);
+        start = previous.end;
+        end = start + duration;
+      }
+    }
+
+    repaired.push({ text: word.text, start, end });
+  }
+
+  if (typeof maxDurationSec === "number" && maxDurationSec > 0) {
+    const scaleAroundFirstWord = (scale: number) => {
+      const first = repaired[0];
+      for (let index = 0; index < repaired.length; index++) {
+        const original = repaired[index];
+        const start = first.start + (original.start - first.start) * scale;
+        const end = first.start + (original.end - first.start) * scale;
+        const previous = repaired[index - 1];
+        const clampedStart = previous ? Math.max(start, previous.end) : start;
+        repaired[index] = {
+          ...original,
+          start: clampedStart,
+          end: Math.max(clampedStart + 0.04, end),
+        };
+      }
+    };
+
+    const first = repaired[0];
+    const last = repaired[repaired.length - 1];
+    const targetEnd = Math.max(first.start + 0.08, maxDurationSec - 0.18);
+    if (last.end > targetEnd) {
+      const span = Math.max(0.08, last.end - first.start);
+      const targetSpan = Math.max(0.08, targetEnd - first.start);
+      scaleAroundFirstWord(Math.min(1, targetSpan / span));
+    } else if (last.end < targetEnd - 0.6) {
+      const span = Math.max(0.08, last.end - first.start);
+      const targetSpan = Math.max(0.08, targetEnd - first.start);
+      if (span / targetSpan < 0.9) {
+        scaleAroundFirstWord(Math.min(1.28, targetSpan / span));
+      }
+    }
+  }
+
+  return repaired;
+}
+
+function estimateCaptionWordWeight(text: string): number {
+  const core = text.replace(/[.,!?;:]+$/g, "");
+  if (/^\d+$/.test(core)) {
+    return Math.max(0.8, Math.min(1.9, core.length * 0.22));
+  }
+  if (/[A-Z]{2,}|\/|\.co\b/.test(core)) {
+    return Math.max(1.1, Math.min(2.4, core.length * 0.16));
+  }
+  return Math.max(0.75, Math.min(2.25, core.length * 0.14));
+}
+
+function estimateCaptionPauseWeight(text: string): number {
+  if (/[.!?]$/.test(text)) {
+    return 0.55;
+  }
+  if (/[,;:]$/.test(text)) {
+    return 0.22;
+  }
+  return 0.06;
+}
+
+function hasSuspiciousCaptionTimeline(words: Word[], maxDurationSec?: number): boolean {
+  if (words.length <= 1) {
+    return false;
+  }
+
+  let maxGap = 0;
+  let collapsedWords = 0;
+  for (let index = 0; index < words.length; index++) {
+    const word = words[index];
+    if (word.end - word.start <= 0.055) {
+      collapsedWords += 1;
+    }
+    const previous = words[index - 1];
+    if (previous) {
+      maxGap = Math.max(maxGap, word.start - previous.end);
+    }
+  }
+
+  const last = words[words.length - 1];
+  const targetEnd =
+    typeof maxDurationSec === "number" && maxDurationSec > 0
+      ? maxDurationSec
+      : last.end;
+  return (
+    maxGap > 1.05 ||
+    collapsedWords >= Math.max(3, Math.floor(words.length * 0.12)) ||
+    last.end > targetEnd + 0.65 ||
+    last.end < targetEnd - 1.6
+  );
+}
+
+function linearizeCaptionWords(words: Word[], maxDurationSec?: number): Word[] {
+  if (words.length === 0) {
+    return words;
+  }
+
+  const firstStart = Math.max(0, Math.min(words[0].start, 0.08));
+  const rawEnd = words[words.length - 1].end;
+  const targetEnd =
+    typeof maxDurationSec === "number" && maxDurationSec > 0
+      ? Math.max(firstStart + 0.25, maxDurationSec - 0.18)
+      : Math.max(firstStart + 0.25, rawEnd);
+  const targetSpan = Math.max(0.25, targetEnd - firstStart);
+  const units =
+    words.reduce((sum, word, index) => {
+      const pause = index === words.length - 1 ? 0 : estimateCaptionPauseWeight(word.text);
+      return sum + estimateCaptionWordWeight(word.text) + pause;
+    }, 0) || words.length;
+
+  let cursor = firstStart;
+  return words.map((word, index) => {
+    const wordUnits = estimateCaptionWordWeight(word.text);
+    const pauseUnits = index === words.length - 1 ? 0 : estimateCaptionPauseWeight(word.text);
+    const duration = Math.max(0.07, (targetSpan * wordUnits) / units);
+    const start = cursor;
+    const end = Math.max(start + 0.06, cursor + duration);
+    cursor = end + (targetSpan * pauseUnits) / units;
+    return {
+      ...word,
+      start,
+      end: index === words.length - 1 ? Math.min(targetEnd, Math.max(start + 0.06, end)) : end,
+    };
+  });
+}
+
+function finalizeCaptionTimeline(words: Word[], maxDurationSec?: number): Word[] {
+  if (hasSuspiciousCaptionTimeline(words, maxDurationSec)) {
+    return linearizeCaptionWords(words, maxDurationSec);
+  }
+
+  return words;
+}
+
 export function alignCaptionWordsToTimings(
   captionText: string,
   timedWords: Array<{ text: string; start: number; end: number }>,
   tokenMap?: TtsTokenMapEntry[],
+  maxDurationSec?: number,
 ): Word[] {
   const captionTokens = tokenize(captionText);
+  const repairedTimedWords = repairTimedWordsForCaption(timedWords, maxDurationSec);
   if (captionTokens.length === 0) {
-    return timedWords.map((word) => ({ ...word }));
+    return finalizeCaptionTimeline(repairedTimedWords.map((word) => ({ ...word })), maxDurationSec);
   }
-  if (timedWords.length === 0) {
-    return captionTokens.map((text, index) => ({
+  if (repairedTimedWords.length === 0) {
+    return finalizeCaptionTimeline(captionTokens.map((text, index) => ({
       text,
       start: index * 0.28,
       end: (index + 1) * 0.28,
-    }));
+    })), maxDurationSec);
   }
 
   if (tokenMap?.length === captionTokens.length) {
-    const mapped = mapCaptionTokensToSpokenTiming(captionTokens, timedWords, tokenMap);
+    const mapped = mapCaptionTokensToSpokenTiming(captionTokens, repairedTimedWords, tokenMap);
     if (mapped) {
-      return mapped;
+      return finalizeCaptionTimeline(mapped, maxDurationSec);
     }
   }
 
-  if (captionTokens.length === timedWords.length) {
-    return timedWords.map((word, index) => ({
+  if (captionTokens.length === repairedTimedWords.length) {
+    return finalizeCaptionTimeline(repairedTimedWords.map((word, index) => ({
       text: captionTokens[index],
       start: word.start,
       end: word.end,
-    }));
+    })), maxDurationSec);
   }
 
   const captionNormalized = captionTokens.map(normalizeToken);
-  const timedNormalized = timedWords.map((word) => normalizeToken(word.text));
+  const timedNormalized = repairedTimedWords.map((word) => normalizeToken(word.text));
   const exactEnough =
-    Math.abs(captionTokens.length - timedWords.length) <= 2 &&
+    Math.abs(captionTokens.length - repairedTimedWords.length) <= 2 &&
     captionNormalized.filter((token) => timedNormalized.includes(token)).length >=
       Math.floor(captionTokens.length * 0.65);
 
   if (exactEnough) {
     let timedIndex = 0;
-    return captionTokens.map((text, captionIndex) => {
+    return finalizeCaptionTimeline(captionTokens.map((text, captionIndex) => {
       const normalized = captionNormalized[captionIndex];
       const matchIndex = timedNormalized.findIndex(
         (candidate, index) => index >= timedIndex && candidate === normalized,
@@ -331,30 +516,30 @@ export function alignCaptionWordsToTimings(
         timedIndex = matchIndex + 1;
         return {
           text,
-          start: timedWords[matchIndex].start,
-          end: timedWords[matchIndex].end,
+          start: repairedTimedWords[matchIndex].start,
+          end: repairedTimedWords[matchIndex].end,
         };
       }
-      const fallbackIndex = Math.min(timedWords.length - 1, timedIndex);
-      timedIndex = Math.min(timedWords.length - 1, timedIndex + 1);
+      const fallbackIndex = Math.min(repairedTimedWords.length - 1, timedIndex);
+      timedIndex = Math.min(repairedTimedWords.length - 1, timedIndex + 1);
       return {
         text,
-        start: timedWords[fallbackIndex].start,
-        end: timedWords[fallbackIndex].end,
+        start: repairedTimedWords[fallbackIndex].start,
+        end: repairedTimedWords[fallbackIndex].end,
       };
-    });
+    }), maxDurationSec);
   }
 
-  const totalStart = timedWords[0].start;
-  const totalEnd = timedWords[timedWords.length - 1].end;
+  const totalStart = repairedTimedWords[0].start;
+  const totalEnd = repairedTimedWords[repairedTimedWords.length - 1].end;
   const totalDuration = Math.max(0.15, totalEnd - totalStart);
   const perToken = totalDuration / captionTokens.length;
 
-  return captionTokens.map((text, index) => ({
+  return finalizeCaptionTimeline(captionTokens.map((text, index) => ({
     text,
     start: totalStart + perToken * index,
     end: totalStart + perToken * (index + 1),
-  }));
+  })), maxDurationSec);
 }
 
 export function detectTtsCaptionWarnings(words: Word[]): string[] {

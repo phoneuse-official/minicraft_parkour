@@ -9,6 +9,7 @@
     "lint": "eslint",
     "x": "tsx",
     "auto:produce": "tsx scripts/auto-produce.ts",
+    "workers": "tsx scripts/production-worker.ts",
     "probe:backgrounds": "node scripts/probe-backgrounds.mjs",
     "studio": "remotion studio remotion/index.ts",
     "render": "remotion render remotion/index.ts Main out.mp4"

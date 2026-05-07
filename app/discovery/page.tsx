@@ -73,6 +73,7 @@ type AutoProduceSummary = {
     sourceUrl: string;
     variantId: string;
     renderUrl: string;
+    postTextUrl?: string;
     title?: string;
     caption?: string;
     dmTemplate?: string;
@@ -102,12 +103,34 @@ type AutoProduceSummary = {
       dataVisualCount?: number;
       reactionVisualCount?: number;
       brollQualityScore?: number;
+      brollDistribution?: {
+        totalDurationSec: number;
+        beatStartsSec: number[];
+        firstBeatSec?: number;
+        lastBeatSec?: number;
+        maxGapSeconds: number;
+        frontLoaded: boolean;
+      };
+      maxVisualGapSeconds?: number;
+      brollStyleWarnings?: string[];
     };
     captionCoverage?: {
       coveragePercent: number;
       gapFrames: number;
       emptyCaptionSegments: number;
     };
+    publishingQueuedStatus?: "not_applicable" | "requested" | "failed";
+    profileSlot?: number;
+    backgroundId?: string | null;
+    creativeFingerprint?: string;
+    creativeDiversityScore?: number;
+    duplicateRisk?: {
+      level: "low" | "medium" | "high";
+      reasons: string[];
+    };
+    captionPreset?: string;
+    characterPreset?: string;
+    brollStyle?: string;
   }>;
   skipped: Array<{
     candidateId: string;
@@ -153,9 +176,76 @@ type AutoProduceProgress = {
   progress?: number;
 };
 
+type DailyProductionJob = {
+  id: string;
+  status: "running" | "completed" | "failed" | "stopped";
+  companyId: CompanyId;
+  productionMode: AutoProduceMode;
+  renderQuality?: "draft" | "final";
+  targetVideos: number;
+  batchSize: number;
+  maxBatches: number;
+  startedAt: string;
+  updatedAt: string;
+  finishedAt?: string;
+  producedCount: number;
+  readyToPostCount: number;
+  viralCandidateCount: number;
+  failedBatchCount: number;
+  currentBatch: number;
+  etaMinutes?: number | null;
+  averageRenderMinutes?: number | null;
+  bottleneckStage?: string;
+  preparedQueueCount: number;
+  renderQueueCount: number;
+  queueDepths?: {
+    source: number;
+    script: number;
+    prepare: number;
+    render: number;
+    upload: number;
+  };
+  failureSummary: Array<{
+    stage: string;
+    count: number;
+    sample: string;
+  }>;
+  lastMessage?: string;
+  stopRequested?: boolean;
+  renderPaused?: boolean;
+  batches: Array<{
+    batch: number;
+    startedAt: string;
+    finishedAt?: string;
+    targetRenders: number;
+    renderedCount: number;
+    readyToPostCount: number;
+    viralCandidateCount: number;
+    skippedCount: number;
+    errorCount: number;
+    timeoutStage?: AutoProduceSummary["timeoutStage"];
+    remainingRenders?: number;
+  }>;
+  recentEvents: Array<{
+    timestamp: string;
+    stage: AutoProduceProgress["stage"] | "batch" | "job" | "source" | "prepare" | "upload";
+    message: string;
+    batch?: number;
+    candidateId?: string;
+    title?: string | null;
+    progress?: number;
+  }>;
+  errors: Array<{
+    timestamp: string;
+    batch?: number;
+    message: string;
+  }>;
+};
+
 type RenderedVideoListItem = {
   variantId: string;
   renderUrl: string;
+  postTextUrl?: string;
   title?: string;
   caption?: string;
   dmTemplate?: string;
@@ -186,12 +276,34 @@ type RenderedVideoListItem = {
     dataVisualCount?: number;
     reactionVisualCount?: number;
     brollQualityScore?: number;
+    brollDistribution?: {
+      totalDurationSec: number;
+      beatStartsSec: number[];
+      firstBeatSec?: number;
+      lastBeatSec?: number;
+      maxGapSeconds: number;
+      frontLoaded: boolean;
+    };
+    maxVisualGapSeconds?: number;
+    brollStyleWarnings?: string[];
   };
   captionCoverage?: {
     coveragePercent: number;
     gapFrames: number;
     emptyCaptionSegments: number;
   };
+  publishingQueuedStatus?: "not_applicable" | "requested" | "failed";
+  profileSlot?: number;
+  backgroundId?: string | null;
+  creativeFingerprint?: string;
+  creativeDiversityScore?: number;
+  duplicateRisk?: {
+    level: "low" | "medium" | "high";
+    reasons: string[];
+  };
+  captionPreset?: string;
+  characterPreset?: string;
+  brollStyle?: string;
 };
 
 type OutputPreviewVideo = RenderedVideoListItem & {
@@ -244,6 +356,18 @@ function publishStatusLabel(readyToPost?: boolean, publishScore?: number): strin
   return `${readyToPost ? "Ready to post" : "Review first"}${score}`;
 }
 
+function publishingQueueLabel(status?: "not_applicable" | "requested" | "failed"): string {
+  if (status === "requested") return "iPhone queue requested";
+  if (status === "failed") return "iPhone queue failed";
+  return "iPhone queue pending";
+}
+
+function publishingQueueClass(status?: "not_applicable" | "requested" | "failed"): string {
+  if (status === "requested") return "border-cyan-400/40 bg-cyan-400/10 text-cyan-200";
+  if (status === "failed") return "border-red-500/40 bg-red-500/10 text-red-200";
+  return "border-zinc-700 bg-zinc-900 text-zinc-400";
+}
+
 function consoleGradeClass(grade?: "A" | "B" | "C" | "D"): string {
   if (grade === "A") return "border-emerald-400/50 bg-emerald-400/10 text-emerald-300";
   if (grade === "B") return "border-yellow-400/50 bg-yellow-400/10 text-yellow-300";
@@ -257,6 +381,14 @@ function consoleStageClass(stage: AutoProduceProgress["stage"]): string {
   if (stage === "error" || stage === "upload_failed") return "border-red-400/40 text-red-300";
   if (stage === "skip" || stage === "retrying") return "border-yellow-400/40 text-yellow-300";
   return "border-zinc-700 text-zinc-400";
+}
+
+function dailyStageClass(stage: DailyProductionJob["recentEvents"][number]["stage"]): string {
+  if (stage === "batch" || stage === "job") return "border-cyan-400/40 text-cyan-300";
+  if (stage === "source") return "border-emerald-400/40 text-emerald-300";
+  if (stage === "prepare") return "border-sky-400/40 text-sky-300";
+  if (stage === "upload") return "border-violet-400/40 text-violet-300";
+  return consoleStageClass(stage);
 }
 
 function sourceVerificationClass(level?: "verified" | "weakVerified"): string {
@@ -288,6 +420,31 @@ function cleanDisplayText(value: string | null | undefined): string {
     .replace(/&gt;/gi, ">")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function normalizeDailyJob(job: DailyProductionJob | null | undefined): DailyProductionJob | null {
+  if (!job) return null;
+  return {
+    ...job,
+    renderQuality: job.renderQuality ?? "draft",
+    etaMinutes: job.etaMinutes ?? null,
+    averageRenderMinutes: job.averageRenderMinutes ?? null,
+    bottleneckStage: job.bottleneckStage ?? "unknown",
+    preparedQueueCount: job.preparedQueueCount ?? 0,
+    renderQueueCount: job.renderQueueCount ?? 0,
+    queueDepths: {
+      source: job.queueDepths?.source ?? 0,
+      script: job.queueDepths?.script ?? 0,
+      prepare: job.queueDepths?.prepare ?? 0,
+      render: job.queueDepths?.render ?? 0,
+      upload: job.queueDepths?.upload ?? 0,
+    },
+    failureSummary: job.failureSummary ?? [],
+    renderPaused: job.renderPaused ?? false,
+    batches: job.batches ?? [],
+    recentEvents: job.recentEvents ?? [],
+    errors: job.errors ?? [],
+  };
 }
 
 function humanizeSkippedSourceReason(reason: string): string {
@@ -323,6 +480,10 @@ function createRenderFileUrl(companyId: CompanyId, variantId: string): string {
   return `/api/render/file?companyId=${encodeURIComponent(companyId)}&variantId=${encodeURIComponent(
     variantId,
   )}`;
+}
+
+function createRenderPostTextFileUrl(companyId: CompanyId, variantId: string): string {
+  return `${createRenderFileUrl(companyId, variantId)}&format=text`;
 }
 
 function updateCard(
@@ -441,6 +602,8 @@ export default function DiscoveryPage() {
   const [activeRenderVariantId, setActiveRenderVariantId] = useState<string | null>(null);
   const [selectedOutputVideo, setSelectedOutputVideo] = useState<OutputPreviewVideo | null>(null);
   const [outputDir, setOutputDir] = useState<string>("~/Movies/InterviewPeterTool");
+  const [dailyJob, setDailyJob] = useState<DailyProductionJob | null>(null);
+  const [dailyJobBusy, setDailyJobBusy] = useState(false);
 
   const activeCompany = COMPANY_CONFIGS[companyId];
 
@@ -457,6 +620,15 @@ export default function DiscoveryPage() {
     }
   }, [companyId, status]);
 
+  const loadDailyJob = useCallback(async () => {
+    const res = await fetch("/api/production/daily100", { cache: "no-store" });
+    const data = (await res.json()) as { job?: DailyProductionJob | null; error?: string };
+    if (!res.ok) {
+      throw new Error(data.error ?? `HTTP ${res.status}`);
+    }
+    setDailyJob(normalizeDailyJob(data.job));
+  }, []);
+
   useEffect(() => {
     setState({ kind: "loading", message: "Loading queue" });
     loadQueue()
@@ -465,6 +637,23 @@ export default function DiscoveryPage() {
         setState({ kind: "error", message: error instanceof Error ? error.message : String(error) }),
       );
   }, [loadQueue]);
+
+  useEffect(() => {
+    void loadDailyJob().catch(() => {
+      // Daily100 status is auxiliary; the page should still load if history is missing.
+    });
+  }, [loadDailyJob]);
+
+  useEffect(() => {
+    if (dailyJob?.status !== "running") {
+      return;
+    }
+    const interval = window.setInterval(() => {
+      void loadDailyJob().catch(() => {
+      });
+    }, 5000);
+    return () => window.clearInterval(interval);
+  }, [dailyJob?.status, loadDailyJob]);
 
   useEffect(() => {
     if (!copyValue) {
@@ -497,6 +686,7 @@ export default function DiscoveryPage() {
             postText: selectedEntry.candidate.text,
             variantId: variant.id,
             enableBroll: variant.enableBroll,
+            creativeMode: "standard",
           }),
         });
         if (!res.ok || !res.body) {
@@ -586,6 +776,7 @@ export default function DiscoveryPage() {
             mode: "full",
             intensity: "aggressive",
             force,
+            allowWeakBridge: force,
           }),
         });
         const data = (await res.json()) as ViralRewriteResponse | { error?: string };
@@ -634,13 +825,42 @@ export default function DiscoveryPage() {
       );
 
       try {
+        if (dailyJob?.status === "running" && !dailyJob.renderPaused) {
+          const pauseRes = await fetch("/api/production/daily100", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "pause-render", jobId: dailyJob.id }),
+          });
+          const pauseData = (await pauseRes.json().catch(() => ({}))) as {
+            job?: DailyProductionJob;
+            error?: string;
+          };
+          if (!pauseRes.ok || !pauseData.job) {
+            throw new Error(pauseData.error ?? `pause render HTTP ${pauseRes.status}`);
+          }
+          setDailyJob(normalizeDailyJob(pauseData.job));
+        }
         const res = await fetch("/api/render", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ companyId, variantId }),
+          body: JSON.stringify({
+            companyId,
+            variantId,
+            title: renderedCard?.variant.title,
+            keyword: renderedCard?.variant.keyword,
+            script: renderedCard?.variant.script,
+            caption: renderedCard?.variant.caption,
+            dmTemplate: renderedCard?.variant.dmTemplate,
+            sourceUrl: selectedEntry.candidate.url,
+          }),
         });
         if (!res.ok || !res.body) {
           const data = (await res.json()) as { error?: string };
+          if (res.status === 409) {
+            throw new Error(
+              "Daily100 is finishing its current render. I paused the render worker, so try Render MP4 again in about a minute.",
+            );
+          }
           throw new Error(data.error ?? `HTTP ${res.status}`);
         }
         const reader = res.body.getReader();
@@ -652,6 +872,17 @@ export default function DiscoveryPage() {
               at: number;
               fps?: number | null;
               warnings?: RenderWarning[];
+              postTextUrl?: string;
+              visualStyle?: {
+                profileSlot?: number;
+                backgroundId?: string | null;
+                creativeFingerprint?: string;
+                creativeDiversityScore?: number;
+                duplicateRisk?: OutputPreviewVideo["duplicateRisk"];
+                captionPreset?: string;
+                characterPreset?: string;
+                brollStyle?: string;
+              };
             }
           | { kind: "error"; message: string }
           | null = null;
@@ -681,12 +912,28 @@ export default function DiscoveryPage() {
                 ),
               );
             } else if (event === "done") {
-              const done = payload as { fps?: number | null; warnings?: RenderWarning[] };
+              const done = payload as {
+                fps?: number | null;
+                warnings?: RenderWarning[];
+                postTextUrl?: string;
+                visualStyle?: {
+                  profileSlot?: number;
+                  backgroundId?: string | null;
+                  creativeFingerprint?: string;
+                  creativeDiversityScore?: number;
+                  duplicateRisk?: OutputPreviewVideo["duplicateRisk"];
+                  captionPreset?: string;
+                  characterPreset?: string;
+                  brollStyle?: string;
+                };
+              };
               terminal = {
                 kind: "rendered",
                 at: Date.now(),
                 fps: done.fps,
                 warnings: done.warnings,
+                postTextUrl: done.postTextUrl,
+                visualStyle: done.visualStyle,
               };
             } else if (event === "error") {
               terminal = {
@@ -703,12 +950,21 @@ export default function DiscoveryPage() {
           const localOutput: OutputPreviewVideo = {
             variantId,
             renderUrl: createRenderFileUrl(companyId, variantId),
+            postTextUrl: terminal.postTextUrl ?? createRenderPostTextFileUrl(companyId, variantId),
             title: renderedCard?.variant.title,
             caption: renderedCard?.variant.caption,
             dmTemplate: renderedCard?.variant.dmTemplate,
             renderedAt: new Date(terminal.at).toISOString(),
             renderFps: terminal.fps ?? null,
             renderWarnings: terminal.warnings,
+            profileSlot: terminal.visualStyle?.profileSlot,
+            backgroundId: terminal.visualStyle?.backgroundId,
+            creativeFingerprint: terminal.visualStyle?.creativeFingerprint,
+            creativeDiversityScore: terminal.visualStyle?.creativeDiversityScore,
+            duplicateRisk: terminal.visualStyle?.duplicateRisk,
+            captionPreset: terminal.visualStyle?.captionPreset,
+            characterPreset: terminal.visualStyle?.characterPreset,
+            brollStyle: terminal.visualStyle?.brollStyle,
             driveUploadStatus: "disabled",
             candidateId: selectedEntry.candidate.id,
             sourceUrl: selectedEntry.candidate.url,
@@ -729,6 +985,14 @@ export default function DiscoveryPage() {
                 renderedTitle: renderedCard?.variant.title,
                 renderedCaption: renderedCard?.variant.caption,
                 renderedDmTemplate: renderedCard?.variant.dmTemplate,
+                profileSlot: terminal.visualStyle?.profileSlot,
+                backgroundId: terminal.visualStyle?.backgroundId,
+                creativeFingerprint: terminal.visualStyle?.creativeFingerprint,
+                creativeDiversityScore: terminal.visualStyle?.creativeDiversityScore,
+                duplicateRisk: terminal.visualStyle?.duplicateRisk,
+                captionPreset: terminal.visualStyle?.captionPreset,
+                characterPreset: terminal.visualStyle?.characterPreset,
+                brollStyle: terminal.visualStyle?.brollStyle,
               }),
             });
             if (!decisionRes.ok) {
@@ -794,7 +1058,7 @@ export default function DiscoveryPage() {
         setActiveRenderVariantId(null);
       }
     },
-    [activeRenderVariantId, cards, companyId, loadQueue, selectedEntry],
+    [activeRenderVariantId, cards, companyId, dailyJob?.id, dailyJob?.renderPaused, dailyJob?.status, loadQueue, selectedEntry],
   );
 
   const retryDriveUpload = useCallback(
@@ -810,6 +1074,7 @@ export default function DiscoveryPage() {
             candidateId: video.candidateId,
             sourceUrl: video.sourceUrl,
             title: video.title,
+            keyword: video.keyword,
             caption: video.caption,
             dmTemplate: video.dmTemplate,
           }),
@@ -910,6 +1175,77 @@ export default function DiscoveryPage() {
     }
   }, [autoProduceMode, companyId, loadQueue]);
 
+  const startDaily100 = useCallback(async () => {
+    setDailyJobBusy(true);
+    try {
+      const res = await fetch("/api/production/daily100", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          companyId,
+          productionMode: "quality",
+          renderQuality: "draft",
+          targetVideos: 100,
+          batchSize: 5,
+          scanFirst: true,
+        }),
+      });
+      const data = (await res.json()) as { job?: DailyProductionJob; error?: string };
+      if (!res.ok || !data.job) {
+        throw new Error(data.error ?? `HTTP ${res.status}`);
+      }
+      setDailyJob(normalizeDailyJob(data.job));
+      setState({ kind: "idle" });
+    } catch (error) {
+      setState({ kind: "error", message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setDailyJobBusy(false);
+    }
+  }, [companyId]);
+
+  const stopDaily100 = useCallback(async () => {
+    setDailyJobBusy(true);
+    try {
+      const res = await fetch("/api/production/daily100", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "stop", jobId: dailyJob?.id }),
+      });
+      const data = (await res.json()) as { job?: DailyProductionJob; error?: string };
+      if (!res.ok || !data.job) {
+        throw new Error(data.error ?? `HTTP ${res.status}`);
+      }
+      setDailyJob(normalizeDailyJob(data.job));
+    } catch (error) {
+      setState({ kind: "error", message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setDailyJobBusy(false);
+    }
+  }, [dailyJob?.id]);
+
+  const setDaily100RenderPaused = useCallback(async (paused: boolean) => {
+    setDailyJobBusy(true);
+    try {
+      const res = await fetch("/api/production/daily100", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: paused ? "pause-render" : "resume-render",
+          jobId: dailyJob?.id,
+        }),
+      });
+      const data = (await res.json()) as { job?: DailyProductionJob; error?: string };
+      if (!res.ok || !data.job) {
+        throw new Error(data.error ?? `HTTP ${res.status}`);
+      }
+      setDailyJob(normalizeDailyJob(data.job));
+    } catch (error) {
+      setState({ kind: "error", message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setDailyJobBusy(false);
+    }
+  }, [dailyJob?.id]);
+
   const filteredCount = useMemo(() => queue.length, [queue]);
   const latestProgress = autoProduceProgress[autoProduceProgress.length - 1] ?? null;
   const selectedRenderedVideos: RenderedVideoListItem[] =
@@ -947,6 +1283,25 @@ export default function DiscoveryPage() {
   const activeDm = activeOutputVideo?.dmTemplate ?? firstCard?.variant.dmTemplate ?? "";
   const latestRunTarget = autoProduceSummary?.targetRenders ?? 5;
   const latestRunRendered = autoProduceSummary?.rendered.length ?? 0;
+  const dailyJobRunning = dailyJob?.status === "running";
+  const dailyJobPercent = dailyJob
+    ? Math.min(100, Math.round((dailyJob.producedCount / Math.max(1, dailyJob.targetVideos)) * 100))
+    : 0;
+  const latestDailyEvent = dailyJob?.recentEvents[dailyJob.recentEvents.length - 1] ?? null;
+  const recentRenderedVideos = queue
+    .flatMap((entry) => entry.renderedVideos?.[companyId] ?? [])
+    .slice(0, 40);
+  const duplicateRiskCount = recentRenderedVideos.filter(
+    (item) => item.duplicateRisk?.level === "high" || item.duplicateRisk?.level === "medium",
+  ).length;
+  const mostRepeatedBackground = (() => {
+    const counts = new Map<string, number>();
+    for (const item of recentRenderedVideos) {
+      if (!item.backgroundId) continue;
+      counts.set(item.backgroundId, (counts.get(item.backgroundId) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((left, right) => right[1] - left[1])[0] ?? null;
+  })();
 
   return (
     <main className="h-screen overflow-hidden bg-[#050706] text-zinc-100">
@@ -989,6 +1344,21 @@ export default function DiscoveryPage() {
               <span className="rounded-full border border-zinc-800 px-3 py-1 font-mono text-[11px] uppercase tracking-[0.16em] text-zinc-400">
                 Run {latestRunRendered}/{latestRunTarget}
               </span>
+              {dailyJob && (
+                <span
+                  className={`rounded-full border px-3 py-1 font-mono text-[11px] uppercase tracking-[0.16em] ${
+                    dailyJob.status === "running"
+                      ? "border-cyan-400/50 text-cyan-300"
+                      : dailyJob.status === "completed"
+                        ? "border-emerald-400/50 text-emerald-300"
+                        : dailyJob.status === "failed"
+                          ? "border-red-400/50 text-red-300"
+                          : "border-yellow-400/50 text-yellow-300"
+                  }`}
+                >
+                  Daily {dailyJob.producedCount}/{dailyJob.targetVideos}
+                </span>
+              )}
               {latestProgress && (
                 <span
                   className={`max-w-md truncate rounded-full border px-3 py-1 font-mono text-[11px] uppercase tracking-[0.12em] ${consoleStageClass(
@@ -1082,6 +1452,41 @@ export default function DiscoveryPage() {
               >
                 {autoProduceMode === "quality" ? "Quality5" : "Fast5"}
               </button>
+              <button
+                onClick={() => void startDaily100()}
+                disabled={dailyJobBusy || dailyJobRunning}
+                className="h-10 rounded border border-cyan-400 px-4 font-mono text-xs font-black uppercase tracking-[0.14em] text-cyan-300 transition hover:bg-cyan-400/10 disabled:opacity-50"
+                title="Production100: Quality B-roll and ready checks with fast draft rendering until 100 videos are produced."
+              >
+                Daily100
+              </button>
+              {dailyJobRunning && (
+                <button
+                  onClick={() => void setDaily100RenderPaused(!dailyJob?.renderPaused)}
+                  disabled={dailyJobBusy}
+                  className={`h-10 rounded border px-4 font-mono text-xs font-black uppercase tracking-[0.14em] transition disabled:opacity-50 ${
+                    dailyJob?.renderPaused
+                      ? "border-yellow-400/70 text-yellow-300 hover:bg-yellow-400/10"
+                      : "border-cyan-400/60 text-cyan-300 hover:bg-cyan-400/10"
+                  }`}
+                  title={
+                    dailyJob?.renderPaused
+                      ? "Resume Daily100 render worker."
+                      : "Pause only the Daily100 render worker so manual Render MP4 can use the render slot. Source/script/prepare workers keep running."
+                  }
+                >
+                  {dailyJob?.renderPaused ? "Resume Render" : "Pause Render"}
+                </button>
+              )}
+              {dailyJobRunning && (
+                <button
+                  onClick={() => void stopDaily100()}
+                  disabled={dailyJobBusy}
+                  className="h-10 rounded border border-red-400/60 px-4 font-mono text-xs font-black uppercase tracking-[0.14em] text-red-300 transition hover:bg-red-400/10 disabled:opacity-50"
+                >
+                  Stop
+                </button>
+              )}
               <Link
                 href="/"
                 className="h-10 rounded border border-zinc-800 px-4 py-3 font-mono text-xs font-bold uppercase tracking-[0.14em] text-zinc-300 transition hover:border-zinc-600 hover:bg-zinc-950"
@@ -1093,6 +1498,108 @@ export default function DiscoveryPage() {
           {state.kind === "error" && (
             <div className="mt-3 rounded border border-red-400/40 bg-red-500/10 px-3 py-2 font-mono text-xs text-red-200">
               {state.message}
+            </div>
+          )}
+          {dailyJob && (
+            <div className="mt-3 rounded border border-cyan-400/30 bg-cyan-400/5 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded border border-cyan-400/40 px-2 py-1 font-mono text-[11px] font-black uppercase tracking-[0.18em] text-cyan-300">
+                      Daily100 {dailyJob.status}
+                    </span>
+                    <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-zinc-500">
+                      {dailyJob.productionMode === "quality" && dailyJob.renderQuality === "draft"
+                        ? "Production100"
+                        : dailyJob.productionMode === "quality"
+                          ? "Quality5"
+                          : "Fast5"}{" "}
+                      · {dailyJob.renderQuality ?? "draft"} render · batch{" "}
+                      {dailyJob.currentBatch}/{dailyJob.maxBatches}
+                    </span>
+                    {dailyJob.bottleneckStage && (
+                      <span className="rounded border border-cyan-400/30 px-2 py-1 font-mono text-[11px] uppercase tracking-[0.14em] text-cyan-200">
+                        bottleneck {dailyJob.bottleneckStage}
+                      </span>
+                    )}
+                    {dailyJob.stopRequested && (
+                      <span className="rounded border border-yellow-400/40 px-2 py-1 font-mono text-[11px] uppercase tracking-[0.14em] text-yellow-300">
+                        stopping after current batch
+                      </span>
+                    )}
+                    {dailyJob.renderPaused && (
+                      <span className="rounded border border-yellow-400/40 px-2 py-1 font-mono text-[11px] uppercase tracking-[0.14em] text-yellow-300">
+                        render paused
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-2 truncate font-mono text-xs text-zinc-400">
+                    {dailyJob.lastMessage ?? latestDailyEvent?.message ?? "Waiting for next batch"}
+                  </p>
+                  {latestDailyEvent && (
+                    <div className="mt-2 flex min-w-0 gap-2 text-[11px]">
+                      <span
+                        className={`shrink-0 rounded border px-2 py-1 font-mono uppercase tracking-[0.12em] ${dailyStageClass(
+                          latestDailyEvent.stage,
+                        )}`}
+                      >
+                        {latestDailyEvent.stage}
+                      </span>
+                      <span className="min-w-0 truncate text-zinc-500">
+                        {latestDailyEvent.batch ? `batch ${latestDailyEvent.batch} · ` : ""}
+                        {latestDailyEvent.title ? `${latestDailyEvent.title} · ` : ""}
+                        {latestDailyEvent.message}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <div className="grid min-w-[260px] gap-1 font-mono text-[11px] uppercase tracking-[0.12em] text-zinc-400">
+                  <div className="flex justify-between gap-3">
+                    <span>Produced</span>
+                    <span className="text-cyan-200">
+                      {dailyJob.producedCount}/{dailyJob.targetVideos} · {dailyJobPercent}%
+                    </span>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded bg-zinc-900">
+                    <div
+                      className="h-full rounded bg-cyan-400 transition-all"
+                      style={{ width: `${dailyJobPercent}%` }}
+                    />
+                  </div>
+                  <div className="flex justify-between gap-3 text-zinc-500">
+                    <span>Ready {dailyJob.readyToPostCount}</span>
+                    <span>Viral {dailyJob.viralCandidateCount}</span>
+                    <span>Failed batches {dailyJob.failedBatchCount}</span>
+                  </div>
+                  <div className="flex justify-between gap-3 text-zinc-500">
+                    <span>ETA {typeof dailyJob.etaMinutes === "number" ? `${dailyJob.etaMinutes}m` : "--"}</span>
+                    <span>Avg {typeof dailyJob.averageRenderMinutes === "number" ? `${dailyJob.averageRenderMinutes}m` : "--"}</span>
+                    <span>Prepared {dailyJob.preparedQueueCount}</span>
+                    <span>RenderQ {dailyJob.renderQueueCount}</span>
+                  </div>
+                  <div className="flex justify-between gap-2 text-[10px] text-zinc-600">
+                    <span>S {dailyJob.queueDepths?.source ?? 0}</span>
+                    <span>Script {dailyJob.queueDepths?.script ?? 0}</span>
+                    <span>Prep {dailyJob.queueDepths?.prepare ?? 0}</span>
+                    <span>Render {dailyJob.queueDepths?.render ?? 0}</span>
+                    <span>Upload {dailyJob.queueDepths?.upload ?? 0}</span>
+                  </div>
+                  {dailyJob.failureSummary.length > 0 && (
+                    <p className="truncate text-zinc-500">
+                      Main issue: {dailyJob.failureSummary[0].stage} x{dailyJob.failureSummary[0].count} ·{" "}
+                      {dailyJob.failureSummary[0].sample}
+                    </p>
+                  )}
+                  {recentRenderedVideos.length > 0 && (
+                    <p className="truncate text-cyan-500/80">
+                      Diversity: {duplicateRiskCount} risk / {recentRenderedVideos.length} recent
+                      {mostRepeatedBackground
+                        ? ` · top bg ${mostRepeatedBackground[0]} x${mostRepeatedBackground[1]}`
+                        : ""}
+                    </p>
+                  )}
+                </div>
+              </div>
             </div>
           )}
         </header>
@@ -1193,23 +1700,12 @@ export default function DiscoveryPage() {
                         <button
                           onClick={(event) => {
                             event.stopPropagation();
-                            void generateScripts(entry);
+                            void generateScripts(entry, true);
                           }}
                           className="rounded bg-emerald-400 px-3 py-2 font-mono text-[11px] font-black uppercase tracking-[0.12em] text-black"
                         >
                           Generate
                         </button>
-                        {entry.statusByCompany[companyId] === "bridge-rejected" && (
-                          <button
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void generateScripts(entry, true);
-                            }}
-                            className="rounded border border-yellow-400/60 px-3 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.12em] text-yellow-300"
-                          >
-                            Force
-                          </button>
-                        )}
                         <a
                           href={entry.candidate.url}
                           target="_blank"
@@ -1419,6 +1915,7 @@ export default function DiscoveryPage() {
                                   setSelectedOutputVideo({
                                     variantId: card.variant.id,
                                     renderUrl: createRenderFileUrl(companyId, card.variant.id),
+                                    postTextUrl: createRenderPostTextFileUrl(companyId, card.variant.id),
                                     title: card.variant.title,
                                     caption: card.variant.caption,
                                     dmTemplate: card.variant.dmTemplate,
@@ -1439,6 +1936,14 @@ export default function DiscoveryPage() {
                                 className="rounded border border-zinc-700 px-3 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.12em] text-zinc-300"
                               >
                                 Open video
+                              </a>
+                              <a
+                                href={createRenderPostTextFileUrl(companyId, card.variant.id)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="rounded border border-zinc-700 px-3 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.12em] text-zinc-300"
+                              >
+                                Caption/DM file
                               </a>
                             </>
                           )}
@@ -1548,7 +2053,9 @@ export default function DiscoveryPage() {
                       typeof activeOutputVideo.scriptScore === "number" ||
                       typeof activeOutputVideo.viralPotentialScore === "number" ||
                       activeOutputVideo.visualBeats ||
-                      activeOutputVideo.captionCoverage) && (
+                      activeOutputVideo.captionCoverage ||
+                      typeof activeOutputVideo.profileSlot === "number" ||
+                      typeof activeOutputVideo.creativeDiversityScore === "number") && (
                       <div className="mt-2 flex flex-wrap gap-2">
                         {activeOutputVideo.keyword && (
                           <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 font-mono text-[10px] font-black uppercase tracking-[0.14em] text-emerald-200">
@@ -1577,6 +2084,9 @@ export default function DiscoveryPage() {
                             {activeOutputVideo.visualBeats.fallbackCards > 0
                               ? ` · cards ${activeOutputVideo.visualBeats.fallbackCards}`
                               : ""}
+                            {typeof activeOutputVideo.visualBeats.maxVisualGapSeconds === "number"
+                              ? ` · gap ${Math.round(activeOutputVideo.visualBeats.maxVisualGapSeconds)}s`
+                              : ""}
                           </span>
                         )}
                         {activeOutputVideo.captionCoverage && (
@@ -1590,6 +2100,50 @@ export default function DiscoveryPage() {
                             captions {activeOutputVideo.captionCoverage.coveragePercent}%
                           </span>
                         )}
+                        {typeof activeOutputVideo.profileSlot === "number" && (
+                          <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-cyan-100">
+                            skin {activeOutputVideo.profileSlot + 1}
+                            {activeOutputVideo.captionPreset ? ` · ${activeOutputVideo.captionPreset}` : ""}
+                          </span>
+                        )}
+                        {activeOutputVideo.backgroundId && (
+                          <span className="rounded border border-zinc-700 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-zinc-400">
+                            bg {activeOutputVideo.backgroundId}
+                          </span>
+                        )}
+                        {typeof activeOutputVideo.creativeDiversityScore === "number" && (
+                          <span
+                            className={`rounded border px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] ${
+                              activeOutputVideo.duplicateRisk?.level === "high"
+                                ? "border-red-500/40 bg-red-500/10 text-red-100"
+                                : activeOutputVideo.duplicateRisk?.level === "medium"
+                                  ? "border-yellow-500/40 bg-yellow-500/10 text-yellow-100"
+                                  : "border-green-500/30 bg-green-500/10 text-green-200"
+                            }`}
+                          >
+                            diversity {activeOutputVideo.creativeDiversityScore}
+                            {activeOutputVideo.brollStyle ? ` · ${activeOutputVideo.brollStyle}` : ""}
+                          </span>
+                        )}
+                        {activeOutputVideo.publishingQueuedStatus && (
+                          <span
+                            className={`rounded border px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] ${publishingQueueClass(
+                              activeOutputVideo.publishingQueuedStatus,
+                            )}`}
+                          >
+                            {publishingQueueLabel(activeOutputVideo.publishingQueuedStatus)}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {(activeOutputVideo.visualBeats?.brollStyleWarnings?.length ?? 0) > 0 && (
+                      <div className="mt-2 rounded border border-yellow-500/30 bg-yellow-500/10 px-3 py-2 text-[11px] leading-4 text-yellow-100">
+                        B-roll: {activeOutputVideo.visualBeats?.brollStyleWarnings?.slice(0, 3).join(" · ")}
+                      </div>
+                    )}
+                    {(activeOutputVideo.duplicateRisk?.reasons.length ?? 0) > 0 && (
+                      <div className="mt-2 rounded border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-[11px] leading-4 text-cyan-100">
+                        Creative: {activeOutputVideo.duplicateRisk?.reasons.slice(0, 3).join(" · ")}
                       </div>
                     )}
                     {(activeOutputVideo.scriptIssues?.length ?? 0) > 0 && (
@@ -1610,6 +2164,14 @@ export default function DiscoveryPage() {
                         className="rounded bg-emerald-400 px-3 py-2 font-mono text-[11px] font-black uppercase tracking-[0.12em] text-black"
                       >
                         Open video
+                      </a>
+                      <a
+                        href={activeOutputVideo.postTextUrl ?? createRenderPostTextFileUrl(companyId, activeOutputVideo.variantId)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded border border-zinc-700 px-3 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.12em] text-zinc-300"
+                      >
+                        Caption/DM file
                       </a>
                       {activeOutputVideo.sourceUrl && (
                         <a
@@ -1749,8 +2311,23 @@ export default function DiscoveryPage() {
                             {typeof item.viralPotentialScore === "number" ? ` · viral ${item.viralPotentialScore}` : ""}
                             {item.visualBeats ? ` · visuals ${item.visualBeats.meaningfulVisualBeats ?? item.visualBeats.resolved}/${item.visualBeats.planned}` : ""}
                             {typeof item.visualBeats?.brollQualityScore === "number" ? ` · broll ${item.visualBeats.brollQualityScore}` : ""}
+                            {typeof item.visualBeats?.maxVisualGapSeconds === "number" ? ` · gap ${Math.round(item.visualBeats.maxVisualGapSeconds)}s` : ""}
+                            {item.publishingQueuedStatus === "requested" ? " · iPhone queued" : ""}
                             {item.captionCoverage ? ` · captions ${item.captionCoverage.coveragePercent}%` : ""}
+                            {typeof item.profileSlot === "number" ? ` · skin ${item.profileSlot + 1}` : ""}
+                            {item.backgroundId ? ` · bg ${item.backgroundId}` : ""}
+                            {typeof item.creativeDiversityScore === "number" ? ` · diversity ${item.creativeDiversityScore}` : ""}
                           </p>
+                          {(item.duplicateRisk?.reasons.length ?? 0) > 0 && (
+                            <div className="mt-2 rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[11px] leading-4 text-cyan-100">
+                              Creative: {item.duplicateRisk?.reasons.slice(0, 2).join(" · ")}
+                            </div>
+                          )}
+                          {(item.visualBeats?.brollStyleWarnings?.length ?? 0) > 0 && (
+                            <div className="mt-2 rounded border border-yellow-500/30 bg-yellow-500/10 px-2 py-1 text-[11px] leading-4 text-yellow-100">
+                              B-roll: {item.visualBeats?.brollStyleWarnings?.slice(0, 3).join(" · ")}
+                            </div>
+                          )}
                           {(item.scriptIssues?.length ?? 0) > 0 && (
                             <div className="mt-2 rounded border border-yellow-500/30 bg-yellow-500/10 px-2 py-1 text-[11px] leading-4 text-yellow-100">
                               {item.scriptIssues?.slice(0, 2).join(" ")}
@@ -1766,6 +2343,7 @@ export default function DiscoveryPage() {
                               onClick={() =>
                                 setSelectedOutputVideo({
                                   ...item,
+                                  postTextUrl: item.postTextUrl ?? createRenderPostTextFileUrl(companyId, item.variantId),
                                   outputSource: "auto produce",
                                 })
                               }
@@ -1780,6 +2358,14 @@ export default function DiscoveryPage() {
                               className="rounded bg-emerald-400 px-2 py-1 font-mono text-[11px] font-black text-black"
                             >
                               Open
+                            </a>
+                            <a
+                              href={item.postTextUrl ?? createRenderPostTextFileUrl(companyId, item.variantId)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="rounded border border-zinc-700 px-2 py-1 font-mono text-[11px] text-zinc-300"
+                            >
+                              Text
                             </a>
                             <button
                               onClick={() => {
@@ -1882,10 +2468,13 @@ export default function DiscoveryPage() {
           </aside>
         </section>
 
-        <footer className="grid shrink-0 gap-2 border-t border-emerald-500/20 bg-black/70 px-5 py-3 font-mono text-[11px] uppercase tracking-[0.14em] text-zinc-500 md:grid-cols-4">
+        <footer className="grid shrink-0 gap-2 border-t border-emerald-500/20 bg-black/70 px-5 py-3 font-mono text-[11px] uppercase tracking-[0.14em] text-zinc-500 md:grid-cols-5">
           <span>Output: {outputDir}/renders</span>
           <span>Queue: {filteredCount} candidates</span>
           <span>Mode: {autoProduceMode === "quality" ? "Quality5" : "Fast5"}</span>
+          <span>
+            Daily: {dailyJob ? `${dailyJob.status} ${dailyJob.producedCount}/${dailyJob.targetVideos}` : "idle"}
+          </span>
           <span>
             Selected: {selectedEntry ? truncateMiddle(selectedEntry.candidate.id, 30) : "none"}
           </span>

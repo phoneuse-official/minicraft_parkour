@@ -1,4 +1,4 @@
-export type CompanyId = "interviewcoder" | "cluely";
+export type CompanyId = "interviewcoder" | "cluely" | "luel";
 
 export type CompanyConfig = {
   id: CompanyId;
@@ -12,6 +12,9 @@ export type CompanyConfig = {
   assetFolder: string;
   voiceDescription: string;
   productDescription: string;
+  websiteUrl?: string;
+  officialFacts?: string[];
+  scriptGuardrails?: string[];
   contentAngles: string[];
   contentFocusInstruction: string;
   bridgeLines: string[];
@@ -178,6 +181,106 @@ Cluely helps during interviews, meetings, and calls by giving real-time context 
       "Stewie: So I finally get the call and instantly forget my own resume.",
       "Peter: Cluely gives real-time context and prompts while the conversation happens.",
       "Stewie: The opportunity gets you in. Cluely helps you answer. Use cluelypeter20 for 20% discount.",
+    ],
+  },
+  luel: {
+    id: "luel",
+    name: "Luel",
+    mentionAliases: ["Luel", "Luel AI", "luel.ai"],
+    defaultAuthor: "Luel",
+    defaultCompany: "Luel",
+    defaultLinkedinUrl: "",
+    followHandle: "Luel Peter",
+    discountCode: "DATA",
+    assetFolder: "luel",
+    websiteUrl: "https://www.luel.ai",
+    voiceDescription:
+      "enterprise-data focused, creator-economy aware, practical, sharp, and slightly conspiratorial",
+    productDescription:
+      "Luel is a premium AI training data marketplace with curated, rights-cleared training data from verified contributors. Enterprises can access curated datasets or request custom data collection campaigns, and contributors can earn by uploading useful video, voice, audio, and image content.",
+    officialFacts: [
+      "Luel is a premium AI training data marketplace.",
+      "Luel provides curated, rights-cleared AI training data.",
+      "Luel works with verified contributors.",
+      "Luel enterprise customers can access rights-cleared datasets with legal documentation and licensing.",
+      "Luel enterprise customers can request custom data collection campaigns.",
+      "Luel contributors can upload videos, voice recordings, and audio content to earn money.",
+      "Luel shows example contributor tasks including 25 dollars for a first-person walkthrough video and 15 dollars for a 5-minute English conversation.",
+      "Luel lists 2 to 7 day payouts via Venmo, Stripe, and more for contributors.",
+      "Luel says companies can acquire custom datasets in 24 to 48 hours after approval.",
+      "Luel's app listing says contributors can join from 40+ countries.",
+      "Luel supports video, audio, and image datasets for AI training.",
+      "Luel highlights screen recordings, tutorial videos, product demos, training footage, and egocentric POV tasks as video examples.",
+    ],
+    scriptGuardrails: [
+      "Luel is a client brand. Do not make scam, spam, cheating, or get-rich-quick claims.",
+      "Do not invent dataset sizes, payout amounts, customer names, case studies, or pricing.",
+      "Do not frame Luel as a scraping tool. The core frame is rights-cleared, curated, contributor-powered data.",
+      "Do not turn contributor payouts into a get-rich hook. If mentioned, keep it factual and secondary.",
+      "Do not use discount language for Luel unless the source explicitly contains a promotion.",
+      "Avoid generic AI hype. Make every Luel script about the data supply chain behind AI.",
+    ],
+    contentAngles: [
+      "AI training data shortages",
+      "rights-cleared datasets",
+      "data licensing pressure",
+      "creator data monetization",
+      "verified contributor networks",
+      "enterprise AI data procurement",
+      "multimodal dataset collection",
+      "video and audio data demand",
+      "synthetic data limitations",
+    ],
+    contentFocusInstruction:
+      "Prefer AI data bottlenecks, licensing risk, model training demand, rights-cleared video/audio/image datasets, creator contribution markets, and enterprise data procurement over generic AI hype.",
+    bridgeLines: [
+      "So Luel is where companies get training data without stepping on licensing landmines",
+      "So Luel turns creator uploads into rights-cleared AI datasets",
+      "So Luel helps AI teams buy the data they actually need instead of scraping blindly",
+      "So Luel is the marketplace between model builders and people with usable data",
+    ],
+    productSolutionLines: [
+      "Exactly. Luel helps teams source rights-cleared datasets for video, audio, image, text, and niche domains",
+      "Exactly. Luel gives contributors a way to monetize useful data instead of letting platforms capture it for free",
+      "Exactly. Luel turns data procurement from a legal headache into a managed marketplace",
+      "Exactly. Luel is built for the part of AI nobody wants to admit is the bottleneck: clean data",
+    ],
+    productHookLine:
+      "Luel is the marketplace for rights-cleared AI training data.",
+    engagementStrategy: [
+      "Open with AI-industry contradictions: labs need more data, lawsuits make scraping risky, and creators still are not paid for useful content.",
+      "Use save/comment utility bait around dataset types, data licensing, contributor opportunities, and enterprise AI procurement.",
+      "Turn AI model news, copyright fights, dataset shortages, creator monetization, and multimodal data demand into a practical data-market lesson.",
+      "Use the payoff pattern: models need data, Luel helps make that data rights-cleared and purchasable.",
+      "Frame Luel around clean datasets, consent, licensing, contributor earnings, and the hidden supply chain behind AI.",
+    ],
+    brollStrategy: [
+      "Use clean editorial visuals for datasets, upload flows, creator recording, data labeling, licensing documents, cloud storage, and model training infrastructure.",
+      "Use data cards for dataset size, creator payouts, licensing costs, lawsuit numbers, or market growth only when those numbers are sourced.",
+      "Use realistic tech/news imagery for enterprises buying data, not psychedelic AI blobs or doom visuals.",
+      "Use playbook visuals for collect, verify, license, package, train.",
+      "Keep B-roll frequent and evenly distributed, roughly every 2 to 3 dialogue lines.",
+    ],
+    discountCtaText: "Comment DATA below. He'll DM you the Luel dataset checklist.",
+    defaultScript: `Peter: Bro, every AI company says data is the new oil.
+Stewie: How quaint. And half of them are still scraping random websites in a basement.
+Peter: So the model is smart, but the data pipeline is legally cursed.
+Stewie: Precisely. The bottleneck is not just GPUs. It is rights-cleared video, audio, images, and niche datasets.
+Peter: So Luel helps companies buy clean training data from real contributors.
+Stewie: A marketplace for the part of AI nobody brags about: permission.
+Peter: Comment DATA below for the Luel checklist.`,
+    defaultManualPost: `AI companies do not just need more GPUs.
+
+They need rights-cleared video, audio, image, text, and domain-specific datasets that can actually be used without creating legal and quality problems.
+
+Luel helps teams source AI training data through a marketplace and collection engine while letting contributors monetize useful data.`,
+    integrationExample: [
+      "Peter: AI companies need endless video, audio, and image data now.",
+      "Stewie: Wonderful. The machines are hungry and the lawyers are awake.",
+      "Peter: So scraping random internet stuff is not exactly safe anymore.",
+      "Stewie: Correct. Models need rights-cleared data, not vibes and lawsuits.",
+      "Peter: Luel connects companies with contributors who can provide usable datasets.",
+      "Stewie: The model gets trained. The data gets licensed. Try not to embarrass yourself.",
     ],
   },
 };

@@ -98,6 +98,7 @@ export default function PerformancePage() {
             <select className="rounded-xl bg-zinc-950 px-3 py-2" value={draft.companyId} onChange={(event) => setDraft({ ...draft, companyId: event.target.value as CompanyId })}>
               <option value="interviewcoder">InterviewCoder</option>
               <option value="cluely">Cluely</option>
+              <option value="luel">Luel</option>
             </select>
             <select className="rounded-xl bg-zinc-950 px-3 py-2" value={draft.publishedTo} onChange={(event) => setDraft({ ...draft, publishedTo: event.target.value as VideoPerformance["publishedTo"] })}>
               <option value="tiktok">TikTok</option>

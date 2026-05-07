@@ -19,7 +19,48 @@ type FrameCaptionGroup = {
     lines: string[];
     tooDense?: boolean;
     yPercent?: number;
+    xPercent?: number;
+    maxWidth?: number;
+    textAlign?: "left" | "center" | "right";
+    anchor?: "left" | "center" | "right";
+    themeId?: "classic-yellow" | "mint-white" | "sky-gold" | "pink-lemon" | "red-white";
   };
+};
+
+const CAPTION_THEMES: Record<
+  NonNullable<FrameCaptionGroup["layout"]["themeId"]>,
+  { base: string; active: string; highlight: string; shadow: string }
+> = {
+  "classic-yellow": {
+    base: "#FFFF00",
+    active: "#FFFFFF",
+    highlight: "#EF4444",
+    shadow: "0 6px 12px rgba(0,0,0,0.65)",
+  },
+  "mint-white": {
+    base: "#52FFC7",
+    active: "#FFFFFF",
+    highlight: "#FACC15",
+    shadow: "0 6px 14px rgba(0,0,0,0.7)",
+  },
+  "sky-gold": {
+    base: "#7DD3FC",
+    active: "#FFFFFF",
+    highlight: "#FBBF24",
+    shadow: "0 6px 14px rgba(0,0,0,0.7)",
+  },
+  "pink-lemon": {
+    base: "#FB7185",
+    active: "#FFF7AD",
+    highlight: "#FFFFFF",
+    shadow: "0 6px 14px rgba(0,0,0,0.72)",
+  },
+  "red-white": {
+    base: "#F43F5E",
+    active: "#FFFFFF",
+    highlight: "#FACC15",
+    shadow: "0 6px 14px rgba(0,0,0,0.72)",
+  },
 };
 
 function wordsByRows(group: FrameCaptionGroup): FrameWord[][] {
@@ -49,6 +90,35 @@ function wordsByRows(group: FrameCaptionGroup): FrameWord[][] {
   return rows.slice(0, 2);
 }
 
+function activeWordForFrame(
+  group: FrameCaptionGroup,
+  frame: number,
+): { word: FrameWord; index: number } {
+  const directIndex = group.words.findIndex(
+    (word) => frame >= word.startFrame && frame < word.endFrame,
+  );
+  if (directIndex !== -1) {
+    return {
+      word: group.words[directIndex],
+      index: directIndex,
+    };
+  }
+
+  for (let index = group.words.length - 1; index >= 0; index--) {
+    if (frame >= group.words[index].startFrame) {
+      return {
+        word: group.words[index],
+        index,
+      };
+    }
+  }
+
+  return {
+    word: group.words[0],
+    index: 0,
+  };
+}
+
 /**
  * Multi-word grouped captions in a TikTok/Reels-safe position.
  * Shows 2-4 word groups, with the currently active word highlighted inside
@@ -57,24 +127,34 @@ function wordsByRows(group: FrameCaptionGroup): FrameWord[][] {
 export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups }) => {
   const frame = useCurrentFrame();
 
-  const activeGroup = groups.find(
+  const directActiveGroup = groups.find(
     (group) => frame >= group.startFrame && frame < group.endFrame,
-  ) ?? [...groups]
-    .reverse()
-    .find((group) => frame >= group.endFrame && frame - group.endFrame <= 18);
+  );
+  const heldActiveGroup = directActiveGroup
+    ? null
+    : [...groups]
+        .reverse()
+        .find((group) => {
+          if (frame < group.endFrame || frame - group.endFrame > 6) {
+            return false;
+          }
+          const nextGroup = groups.find((candidate) => candidate.startFrame > group.endFrame);
+          return nextGroup ? frame < nextGroup.startFrame : true;
+        });
+  const activeGroup = directActiveGroup ?? heldActiveGroup;
   if (!activeGroup) return null;
 
-  const activeWordIndex = activeGroup.words.findIndex(
-    (word) => frame >= word.startFrame && frame < word.endFrame,
+  const { word: activeWord, index: activeWordIndex } = activeWordForFrame(
+    activeGroup,
+    frame,
   );
-  const activeWord = activeGroup.words[activeWordIndex] ?? activeGroup.words[0];
 
-  const localFrame = frame - activeWord.startFrame;
+  const localFrame = Math.max(0, frame - activeWord.startFrame);
   const activeScale = activeWord.highlighted
-    ? interpolate(localFrame, [0, 3, 6], [1.0, 1.22, 1.05], {
+    ? interpolate(localFrame, [0, 3, 6], [1.0, 1.055, 1.015], {
         extrapolateRight: "clamp",
       })
-    : interpolate(localFrame, [0, 2, 4], [1.0, 1.1, 1.0], {
+    : interpolate(localFrame, [0, 2, 4], [1.0, 1.025, 1.0], {
         extrapolateRight: "clamp",
       });
 
@@ -82,31 +162,41 @@ export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups
   // Normal: bright yellow with the same stroke.
   const fontSize = activeGroup.layout?.fontSize ?? 96;
   const rows = wordsByRows(activeGroup);
+  const theme = CAPTION_THEMES[activeGroup.layout?.themeId ?? "classic-yellow"];
+  const xPercent = activeGroup.layout?.xPercent ?? 50;
+  const yPercent = activeGroup.layout?.yPercent ?? 52;
+  const anchor = activeGroup.layout?.anchor ?? "center";
+  const translateX =
+    anchor === "left" ? "0%" : anchor === "right" ? "-100%" : "-50%";
+  const maxWidth = activeGroup.layout?.maxWidth ?? 1000;
+  const textAlign = activeGroup.layout?.textAlign ?? "center";
 
   return (
     <AbsoluteFill
       style={{
         justifyContent: "flex-start",
-        alignItems: "center",
-        paddingTop: `${activeGroup.layout?.yPercent ?? 52}%`,
+        alignItems: "flex-start",
         pointerEvents: "none",
       }}
     >
       <div
         style={{
+          position: "absolute",
+          left: `${xPercent}%`,
+          top: `${yPercent}%`,
+          transform: `translate(${translateX}, -50%)`,
           fontFamily: '"Impact", "Arial Black", "Helvetica Neue", sans-serif',
           fontSize,
           fontWeight: 900,
-          color: "#FFFF00",
+          color: theme.base,
           WebkitTextStroke: `${Math.max(6, Math.round(fontSize * 0.08))}px black`,
-          textShadow:
-            "0 6px 12px rgba(0,0,0,0.65)",
+          textShadow: theme.shadow,
           textTransform: "uppercase",
           letterSpacing: 0,
           padding: "0 44px",
-          textAlign: "center",
-          width: "100%",
-          maxWidth: 1000,
+          textAlign,
+          width: maxWidth,
+          maxWidth,
           minHeight: 250,
           maxHeight: 340,
           lineHeight: 1.02,
@@ -123,7 +213,12 @@ export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups
             key={`row-${rowIndex}-${activeGroup.startFrame}`}
             style={{
               display: "flex",
-              justifyContent: "center",
+              justifyContent:
+                textAlign === "left"
+                  ? "flex-start"
+                  : textAlign === "right"
+                    ? "flex-end"
+                    : "center",
               alignItems: "center",
               columnGap: Math.max(14, fontSize * 0.14),
               minWidth: 0,
@@ -135,10 +230,10 @@ export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups
               const index = activeGroup.words.indexOf(word);
               const isActive = index === activeWordIndex;
               const color = word.highlighted
-                ? word.highlightColor ?? "#EF4444"
+                ? word.highlightColor ?? theme.highlight
                 : isActive
-                  ? "#FFFFFF"
-                  : "#FFFF00";
+                  ? theme.active
+                  : theme.base;
 
               return (
                 <span

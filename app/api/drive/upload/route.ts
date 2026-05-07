@@ -22,6 +22,7 @@ export async function POST(req: Request) {
     candidateId?: unknown;
     sourceUrl?: unknown;
     title?: unknown;
+    keyword?: unknown;
     caption?: unknown;
     dmTemplate?: unknown;
   };
@@ -34,7 +35,7 @@ export async function POST(req: Request) {
   const company = getCompanyConfig(body.companyId);
   if (!company) {
     return NextResponse.json(
-      { error: "`companyId` must be one of: interviewcoder, cluely." },
+      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
       { status: 400 },
     );
   }
@@ -64,6 +65,7 @@ export async function POST(req: Request) {
     filePath,
     sourceUrl: typeof body.sourceUrl === "string" ? body.sourceUrl : undefined,
     title: typeof body.title === "string" ? body.title : undefined,
+    keyword: typeof body.keyword === "string" ? body.keyword : undefined,
     caption: typeof body.caption === "string" ? body.caption : undefined,
     dmTemplate: typeof body.dmTemplate === "string" ? body.dmTemplate : undefined,
     createdAt: new Date().toISOString(),

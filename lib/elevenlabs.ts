@@ -132,10 +132,22 @@ export async function synthesizeSpeechDetailed(params: {
     const data = (await timestampResponse.json()) as ElevenLabsTimestampResponse;
     if (data.audio_base64) {
       const audio = Buffer.from(data.audio_base64, "base64");
-      const alignment = data.normalized_alignment ?? data.alignment;
+      const rawAlignment = data.alignment;
+      const normalizedAlignment = data.normalized_alignment;
+      const rawCharacters = rawAlignment?.characters ?? [];
+      const rawStarts = rawAlignment?.character_start_times_seconds ?? [];
+      const rawEnds = rawAlignment?.character_end_times_seconds ?? [];
+      const useRawAlignment =
+        rawCharacters.length > 0 &&
+        rawStarts.length === rawCharacters.length &&
+        rawEnds.length === rawCharacters.length;
+      const alignment = useRawAlignment ? rawAlignment : normalizedAlignment;
+      const alignmentText = useRawAlignment
+        ? params.text
+        : (alignment?.characters ?? []).join("");
       const words = alignment
         ? wordsFromCharacterAlignment(
-            params.text,
+            alignmentText,
             alignment.characters ?? [],
             alignment.character_start_times_seconds ?? [],
             alignment.character_end_times_seconds ?? [],

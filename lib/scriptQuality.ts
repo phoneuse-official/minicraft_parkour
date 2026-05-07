@@ -107,17 +107,24 @@ export function hasHardSell(script: string, company: CompanyConfig): boolean {
   const lower = script.toLowerCase();
   const brand = company.name.toLowerCase();
   const brandMentions = lower.split(brand).length - 1;
-  const ctaMentions = lower.split(company.discountCode.toLowerCase()).length - 1;
+  const discountToken = company.discountCode.toLowerCase();
+  const tokenIsBrandKeyword = company.id === "luel" || discountToken === brand;
+  const ctaMentions = discountToken && !tokenIsBrandKeyword ? lower.split(discountToken).length - 1 : 0;
   const firstTwoLines = script.split(/\r?\n/).slice(0, 2).join(" ").toLowerCase();
   const nonCtaLines = script.split(/\r?\n/).slice(0, -1).join(" ").toLowerCase();
+  const maxBrandMentions = company.id === "luel" ? 5 : 3;
+  const spammyEarlyCta =
+    company.id === "luel"
+      ? /\b(sponsored|discount|limited time|buy now|sign up now|get rich|easy money|passive income|guaranteed income)\b/.test(firstTwoLines)
+      : /\b(sponsored|use code|discount|limited time|buy now|sign up now)\b/.test(firstTwoLines);
 
   return (
-    brandMentions >= 3 ||
+    brandMentions >= maxBrandMentions ||
     ctaMentions >= 2 ||
     firstTwoLines.includes(brand) ||
     /\b150000\b.*\b(interviewcoder|candidates|users)\b/.test(nonCtaLines) ||
     /\b(interviewcoder|interview coder)\b.{0,80}\b(guides|helps|features|users|detection|platform|tool)\b/.test(nonCtaLines) ||
-    /\b(sponsored|use code|discount|limited time|buy now|sign up now)\b/.test(firstTwoLines)
+    spammyEarlyCta
   );
 }
 
@@ -152,7 +159,7 @@ function extractNumericTokens(text: string): string[] {
 
 function extractEntityTokens(text: string): string[] {
   const known =
-    /\b(Andrew Ng|Jensen Huang|Sam Altman|Satya Nadella|Purdue|Stanford|MIT|Meta|Google|OpenAI|Anthropic|Nvidia|Microsoft|Amazon|Salesforce|Atlassian|xAI|FAANG|LinkedIn|Reddit|LeetCode|CoderPad|HackerRank|Bloomberg|Visa|Apple|Netflix|Tesla|Databricks|Stripe|Uber)\b/g;
+    /\b(Andrew Ng|Jensen Huang|Sam Altman|Satya Nadella|Purdue|Stanford|MIT|Meta|Google|OpenAI|Anthropic|Nvidia|Microsoft|Amazon|Salesforce|Atlassian|xAI|FAANG|LinkedIn|Reddit|LeetCode|CoderPad|HackerRank|Bloomberg|Visa|Apple|Netflix|Tesla|Databricks|Stripe|Uber|Luel|Scale AI|Hugging Face|Getty|Shutterstock|Adobe)\b/g;
   const titleCase = /\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2}\b/g;
   const banned = new Set([
     "a",
@@ -245,7 +252,7 @@ function hookConcreteElementCount(hookLine: string): number {
   const hasTimeAnchor =
     /\b(yesterday|today|this week|last week|this month|last month|this quarter|q[1-4]\s*20\d{2}|in \d+ months?)\b/i.test(body);
   const hasNamedEntity =
-    /\b(Andrew Ng|Jensen|Sam Altman|Satya Nadella|Purdue|Stanford|MIT|Meta|Google|OpenAI|Anthropic|Nvidia|Microsoft|Amazon|Salesforce|Atlassian|xAI|FAANG|LinkedIn|Reddit|LeetCode|CoderPad|HackerRank)\b/.test(body) ||
+    /\b(Andrew Ng|Jensen|Sam Altman|Satya Nadella|Purdue|Stanford|MIT|Meta|Google|OpenAI|Anthropic|Nvidia|Microsoft|Amazon|Salesforce|Atlassian|xAI|FAANG|LinkedIn|Reddit|LeetCode|CoderPad|HackerRank|Luel|Scale AI|Hugging Face|Databricks)\b/.test(body) ||
     /\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2}\b/.test(body);
 
   return [hasNumber, hasTimeAnchor, hasNamedEntity].filter(Boolean).length;
@@ -284,11 +291,32 @@ function hasShortPunchline(line: string): boolean {
     });
 }
 
-function hasTierCProductPreview(line: string): boolean {
+function hasTierCProductPreview(line: string, company: CompanyConfig): boolean {
   const body = line.replace(/^Stewie:\s*/i, "");
+  if (company.id === "luel") {
+    return (
+      /\b(data|dataset|datasets|rights|licensed|license|curated|verified|contributors?|creators?|marketplace|procurement|scraping|copyright|training data|clean data|multimodal)\b/i.test(body) &&
+      !/\b(luel|discount|data below)\b/i.test(body)
+    );
+  }
   return (
     /\b(tool|system|structure|framework|assistant|background|recall|conversation|live|pressure|catch|catches|before they fall|handle the recall|handles the recall|while they handle)\b/i.test(body) &&
     !/\b(interviewcoder|interview coder|discount|interviewpeter20)\b/i.test(body)
+  );
+}
+
+function dmPreservesCompanyPath(dmTemplate: string, company: CompanyConfig): boolean {
+  const lower = dmTemplate.toLowerCase();
+  if (company.id === "interviewcoder") {
+    return /\b(interviewcoder|interview coder|interviewpeter20|https:\/\/interviewcoder\.co)\b/i.test(dmTemplate);
+  }
+  if (company.id === "luel") {
+    return /\bluel\b/.test(lower) && /https:\/\/www\.luel\.ai\b/i.test(dmTemplate);
+  }
+  return (
+    company.mentionAliases.some((alias) => lower.includes(alias.toLowerCase())) ||
+    lower.includes(company.discountCode.toLowerCase()) ||
+    Boolean(company.websiteUrl && lower.includes(company.websiteUrl.toLowerCase()))
   );
 }
 
@@ -343,11 +371,24 @@ function unexplainedJargonIssues(script: string): string[] {
     .map((term) => `industry jargon "${term}" needs a plain-language explanation before it is used heavily`);
 }
 
-function scriptPacingIssues(lines: string[]): string[] {
+function scriptPacingIssues(lines: string[], company: CompanyConfig): string[] {
   const issues: string[] = [];
   const peterLines = lines.filter((line) => /^Peter:/i.test(line));
   const stewieLines = lines.filter((line) => /^Stewie:/i.test(line));
   const peterRatio = lines.length > 0 ? peterLines.length / lines.length : 0;
+
+  if (company.id === "luel") {
+    if (lines.length !== 7) {
+      issues.push(`Luel script must use exactly 7 dialogue lines, found ${lines.length}`);
+    }
+    if (peterLines.length !== 3 || stewieLines.length !== 4) {
+      issues.push("Luel 7-slot script should have 4 Stewie lines and 3 Peter lines");
+    }
+    if (stewieLines.some((line) => countWords(line.replace(/^Stewie:\s*/i, "")) > 60)) {
+      issues.push("a Luel Stewie line is over 60 words; tighten it");
+    }
+    return issues;
+  }
 
   if (lines.length < 13 || lines.length > 20) {
     issues.push(`script should use 13-20 dialogue lines for the debate ladder, found ${lines.length}`);
@@ -389,8 +430,11 @@ function deterministicIssues(
   const verifiedEntities = new Set(
     (sourceQuality?.hardFacts.namedEntities ?? []).map((entity) => entity.toLowerCase()),
   );
+  const officialProductNumbers = extractNumericTokens(
+    [company.productDescription, ...(company.officialFacts ?? [])].join(" "),
+  );
 
-  issues.push(...scriptPacingIssues(lines));
+  issues.push(...scriptPacingIssues(lines, company));
   if (lines[0] && !/^Stewie:/i.test(lines[0])) {
     issues.push("opening hook must be a Stewie line");
   }
@@ -450,6 +494,12 @@ function deterministicIssues(
   if (/\bInterview\s+Coder\b|interviewcoder\.(it|com|ai|io|net)\b/i.test(script)) {
     issues.push("brand name or domain was corrupted");
   }
+  if (/\bluel\.(it|com|co|io|net|org)\b/i.test(script)) {
+    issues.push("Luel domain was corrupted");
+  }
+  if (/\b[a-z0-9-]+\.(com|ai|co|io|net|org)\b/i.test(script)) {
+    issues.push("script must not contain raw domains");
+  }
   if (/[—/@#$%&*]/.test(script)) {
     issues.push("script contains banned TTS symbols");
   }
@@ -470,7 +520,16 @@ function deterministicIssues(
     issues.push("use Arabic numerals for data, not fully spelled-out number phrases");
   }
   if (sourceText) {
-    const allowedProductNumbers = new Set(["1", "2", "3", "4", "5", "20", "299", "799", "150000", "2026"]);
+    const allowedProductNumbers = new Set([
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "2026",
+      ...officialProductNumbers,
+      ...(company.id === "interviewcoder" ? ["20", "299", "799", "150000"] : []),
+    ]);
     const allowedSourceNumbers = verifiedNumbers.size > 0 ? verifiedNumbers : sourceNumbers;
     const inventedNumbers = extractNumericTokens(script).filter(
       (value) => !allowedSourceNumbers.has(value) && !allowedProductNumbers.has(value),
@@ -485,6 +544,7 @@ function deterministicIssues(
       const allowedEntities = new Set([
         ...(verifiedEntities.size > 0 ? Array.from(verifiedEntities) : Array.from(sourceEntities)),
         company.name.toLowerCase(),
+        ...company.mentionAliases.map((alias) => alias.toLowerCase()),
         "interviewcoder",
         "interview coder",
         "peter",
@@ -518,21 +578,36 @@ function deterministicIssues(
   if (hasHardSell(script, company)) {
     issues.push("product mention feels like a hard sell");
   }
+  if (
+    company.id === "luel" &&
+    /\b(guaranteed payout|guaranteed income|get rich|easy money|passive income|no work|secret cash|instant cash|scrape private data|bypass copyright)\b/i.test(script)
+  ) {
+    issues.push("Luel client script sounds spammy or legally unsafe");
+  }
   issues.push(...unexplainedJargonIssues(script));
   if (/\b(as brutal as your eating habits|eating habits|chicken fight|giant chicken|family guy)\b/i.test(script)) {
     issues.push("forced Family Guy garnish feels unnatural");
   }
 
   const wordCount = countScriptWords(script);
-  if (wordCount < 300) {
-    issues.push(
-      `script too short (${wordCount} words). Expand source evidence, contradiction, mechanism, and consequence beats.`,
-    );
-  }
-  if (wordCount > 430) {
-    issues.push(
-      `script too long (${wordCount} words). Trim Peter filler or shorten the evidence/mechanism setup.`,
-    );
+  if (company.id === "luel") {
+    if (wordCount < 160) {
+      issues.push(`Luel script too short (${wordCount} words). Expand source proof or product explanation.`);
+    }
+    if (wordCount > 250) {
+      issues.push(`Luel script too long (${wordCount} words). Trim filler and keep one clear angle.`);
+    }
+  } else {
+    if (wordCount < 300) {
+      issues.push(
+        `script too short (${wordCount} words). Expand source evidence, contradiction, mechanism, and consequence beats.`,
+      );
+    }
+    if (wordCount > 430) {
+      issues.push(
+        `script too long (${wordCount} words). Trim Peter filler or shorten the evidence/mechanism setup.`,
+      );
+    }
   }
 
   if (lines[0] && hookConcreteElementCount(lines[0]) < 2) {
@@ -555,7 +630,15 @@ function deterministicIssues(
   if (!middleStewieLines.some((line) => hasShortPunchline(line))) {
     issues.push("middle third needs at least one short provocative punchline of 4-10 words");
   }
-  if (placementTier === "C" && !middleStewieLines.some((line) => hasTierCProductPreview(line))) {
+  if (company.id === "luel") {
+    const slotFive = lines[4] ?? "";
+    if (!/^Stewie:/i.test(slotFive) || !/\bluel\b/i.test(slotFive)) {
+      issues.push("Luel Slot 5 must be a Stewie line that names Luel");
+    }
+    if (!/\b(marketplace|training data|video|audio|voice|image|contributors?|pay|paid|rights-cleared|licensed)\b/i.test(slotFive)) {
+      issues.push("Luel Slot 5 must explain the data marketplace in concrete terms");
+    }
+  } else if (placementTier === "C" && !middleStewieLines.some((line) => hasTierCProductPreview(line, company))) {
     issues.push("Tier C middle third must conceptually preview the product without naming it");
   }
 
@@ -573,14 +656,17 @@ function deterministicIssues(
   if (ctaLine && !/\bHe'll DM you\b/.test(ctaLine)) {
     issues.push('CTA must use "He\'ll DM you"');
   }
-  if (placementTier === "A" && /\b(interviewcoder|interview coder|discount)\b/i.test(ctaLine)) {
+  if (company.id === "interviewcoder" && placementTier === "A" && /\b(interviewcoder|interview coder|discount)\b/i.test(ctaLine)) {
     issues.push("Tier A CTA must not mention InterviewCoder or discount in the video");
   }
-  if (placementTier === "B" && /\b(interviewcoder|interview coder)\b/i.test(ctaLine)) {
+  if (company.id === "interviewcoder" && placementTier === "B" && /\b(interviewcoder|interview coder)\b/i.test(ctaLine)) {
     issues.push("Tier B CTA may say the discount but must not name InterviewCoder in the video");
   }
-  if (topicContradictsInterviewCoder(sourceText) && /\b(interviewcoder|interview coder|discount)\b/i.test(ctaLine)) {
+  if (company.id === "interviewcoder" && topicContradictsInterviewCoder(sourceText) && /\b(interviewcoder|interview coder|discount)\b/i.test(ctaLine)) {
     issues.push("topic conflicts with InterviewCoder value prop, so video CTA must stay pure knowledge");
+  }
+  if (company.id === "luel" && /\b(discount|promo|percent off|limited time|get rich|easy money|passive income)\b/i.test(ctaLine)) {
+    issues.push("Luel CTA sounds promotional or spammy");
   }
 
   if (variant.caption) {
@@ -607,15 +693,19 @@ function deterministicIssues(
     if (/interviewcoder\.(it|com|ai|io|net)\b|Interview\s+Coder\b/i.test(variant.dmTemplate)) {
       issues.push("DM template contains corrupted InterviewCoder brand or domain");
     }
-    if (/\b(9|12|15)\s*(dollars|per month|\/month|month)\b|\$(9|12|15)\b/i.test(variant.dmTemplate)) {
+    if (company.id === "interviewcoder" && /\b(9|12|15)\s*(dollars|per month|\/month|month)\b|\$(9|12|15)\b/i.test(variant.dmTemplate)) {
       issues.push("DM template contains fake InterviewCoder pricing");
     }
     if (
-      !/\b(interviewcoder|interview coder|interviewpeter20|https:\/\/interviewcoder\.co)\b/i.test(
+      company.id === "luel" &&
+      /\b(guaranteed payout|guaranteed income|get rich|easy money|passive income|no work|secret cash|instant cash|scrape private data|bypass copyright|discount|promo|percent off)\b/i.test(
         variant.dmTemplate,
       )
     ) {
-      issues.push("DM template must preserve the InterviewCoder conversion path");
+      issues.push("Luel DM template sounds spammy or legally unsafe");
+    }
+    if (!dmPreservesCompanyPath(variant.dmTemplate, company)) {
+      issues.push(`DM template must preserve the ${company.name} conversion path`);
     }
   } else {
     issues.push("variant must include a DM template");
@@ -629,8 +719,14 @@ function scoreCategory(issues: string[], patterns: RegExp[], perfect = 10): numb
   return Math.max(1, perfect - hits * 3);
 }
 
-function scoreWordCount(script: string): number {
+function scoreWordCount(script: string, company: CompanyConfig): number {
   const count = countScriptWords(script);
+  if (company.id === "luel") {
+    if (count >= 180 && count <= 230) return 10;
+    if (count >= 160 && count <= 250) return 8;
+    if (count >= 140 && count < 160) return 5;
+    return 3;
+  }
   if (count >= 330 && count <= 390) return 10;
   if (count >= 300 && count <= 430) return 8;
   if (count >= 260 && count < 300) return 6;
@@ -643,7 +739,7 @@ function scorePacing(issues: string[]): number {
 
 function hardBlockingIssues(issues: string[]): string[] {
   return issues.filter((issue) =>
-    /meta instructions|brand name or domain was corrupted|banned TTS symbols|numbers must not contain commas|money and percentages must be spelled out|introduces numbers not present|fake InterviewCoder pricing|corrupted InterviewCoder|CTA keyword .*already been used|must use Comment KEYWORD|variant must include|caption must include exactly 10|source has no verified numbers, but script uses vague|weak-verified sources may only use snippet facts/i.test(issue),
+    /meta instructions|brand name or domain was corrupted|banned TTS symbols|numbers must not contain commas|money and percentages must be spelled out|introduces numbers not present|fake InterviewCoder pricing|corrupted InterviewCoder|CTA keyword .*already been used|must use Comment KEYWORD|variant must include|caption must include exactly 10|source has no verified numbers, but script uses vague|weak-verified sources may only use snippet facts|Luel client script sounds spammy|Luel DM template sounds spammy|Luel CTA sounds promotional|Luel script must use exactly|Luel 7-slot|Luel script too|Luel Slot 5/i.test(issue),
   );
 }
 
@@ -676,7 +772,7 @@ export function buildScriptQualityV2Report(input: ScriptQualityV2Input): ScriptQ
   const captionScore = scoreCategory(issues, [/caption/i]);
   const dmScore = scoreCategory(issues, [/DM template/i]);
   const keywordScore = ctaKeyword && /^[A-Z]{3,8}$/.test(ctaKeyword) && !issues.some((issue) => /keyword/i.test(issue)) ? 10 : 3;
-  const wordScore = scoreWordCount(input.variant.script);
+  const wordScore = scoreWordCount(input.variant.script, input.company);
   const pacingScore = scorePacing(issues);
   const blockers = hardBlockingIssues(issues);
   const viralPotentialScore = Math.max(
@@ -834,6 +930,12 @@ export async function evaluateScriptQuality(params: {
     "- Fail Peter lines that sound smart, analytical, poetic, or abstract. Peter may repeat a number, self-reference, or ask a naive question.",
     "- Fail forced Family Guy jokes. Default to no garnish unless it lands naturally.",
     "- Fail hooks without at least two concrete elements: number, named entity, or time anchor.",
+    params.company.scriptGuardrails?.length
+      ? `Client-specific guardrails for ${params.company.name}: ${params.company.scriptGuardrails.join(" ")}`
+      : "",
+    params.company.officialFacts?.length
+      ? `Official ${params.company.name} facts: ${params.company.officialFacts.join(" ")}`
+      : "",
     params.usedKeywords?.length ? `Used CTA keywords that cannot be reused: ${params.usedKeywords.join(", ")}` : "",
     params.sourceQuality
       ? `Verified hard facts only: ${JSON.stringify(params.sourceQuality.hardFacts, null, 2)}`

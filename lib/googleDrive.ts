@@ -8,8 +8,15 @@ import { Readable } from "node:stream";
 import { google, type drive_v3 } from "googleapis";
 
 import type { CompanyId } from "@/config/brand";
+import {
+  formatRenderDownloadBaseName,
+  resolveRenderKeyword,
+} from "@/lib/renderPostText";
 
-const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+const GOOGLE_WORKSPACE_SCOPES = [
+  "https://www.googleapis.com/auth/drive.file",
+  "https://www.googleapis.com/auth/spreadsheets",
+];
 const FOLDER_MIME_TYPE = "application/vnd.google-apps.folder";
 
 export type DriveUploadOutcome =
@@ -37,6 +44,7 @@ export type DriveUploadInput = {
   filePath: string;
   sourceUrl?: string;
   title?: string;
+  keyword?: string;
   caption?: string;
   dmTemplate?: string;
   createdAt?: string;
@@ -94,14 +102,6 @@ function formatDateFolder(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-function formatTimestamp(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return (
-    `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}` +
-    `-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
-  );
-}
-
 function driveErrorMessage(error: unknown): string {
   if (error instanceof Error) {
     return error.message;
@@ -109,18 +109,102 @@ function driveErrorMessage(error: unknown): string {
   return String(error);
 }
 
-async function getDriveClient(): Promise<drive_v3.Drive> {
+export async function getGoogleWorkspaceAuth(): Promise<InstanceType<typeof google.auth.GoogleAuth>> {
   const config = getDriveConfig();
   if (!config.enabled) {
     throw new Error(config.reason);
   }
 
   await readFile(/*turbopackIgnore: true*/ config.serviceAccountJsonPath, "utf8");
-  const auth = new google.auth.GoogleAuth({
+  return new google.auth.GoogleAuth({
     keyFile: config.serviceAccountJsonPath,
-    scopes: [DRIVE_SCOPE],
+    scopes: GOOGLE_WORKSPACE_SCOPES,
   });
+}
+
+export async function getDriveClient(): Promise<drive_v3.Drive> {
+  const auth = await getGoogleWorkspaceAuth();
   return google.drive({ version: "v3", auth });
+}
+
+export async function getDriveRuntime(): Promise<{
+  drive: drive_v3.Drive;
+  rootFolderId: string;
+  shareAnyoneWithLink: boolean;
+}> {
+  const config = getDriveConfig();
+  if (!config.enabled) {
+    throw new Error(config.reason);
+  }
+
+  return {
+    drive: await getDriveClient(),
+    rootFolderId: config.rootFolderId,
+    shareAnyoneWithLink: config.shareAnyoneWithLink,
+  };
+}
+
+export async function ensureNamedFolder(
+  drive: drive_v3.Drive,
+  parentFolderId: string,
+  folderName: string,
+): Promise<string> {
+  const query = [
+    `'${escapeDriveQuery(parentFolderId)}' in parents`,
+    `name = '${escapeDriveQuery(folderName)}'`,
+    `mimeType = '${FOLDER_MIME_TYPE}'`,
+    "trashed = false",
+  ].join(" and ");
+
+  const existing = await drive.files.list({
+    q: query,
+    fields: "files(id, name)",
+    pageSize: 1,
+    supportsAllDrives: true,
+    includeItemsFromAllDrives: true,
+  });
+  const existingId = existing.data.files?.[0]?.id;
+  if (existingId) {
+    return existingId;
+  }
+
+  const created = await drive.files.create({
+    requestBody: {
+      name: folderName,
+      mimeType: FOLDER_MIME_TYPE,
+      parents: [parentFolderId],
+    },
+    fields: "id",
+    supportsAllDrives: true,
+  });
+  if (!created.data.id) {
+    throw new Error(`Google Drive did not return an id for folder ${folderName}.`);
+  }
+  return created.data.id;
+}
+
+export async function moveFileToFolder(
+  drive: drive_v3.Drive,
+  fileId: string,
+  destinationFolderId: string,
+): Promise<void> {
+  const metadata = await drive.files.get({
+    fileId,
+    fields: "parents",
+    supportsAllDrives: true,
+  });
+  const parents = metadata.data.parents ?? [];
+  const removeParents = parents
+    .filter((parentId) => parentId !== destinationFolderId)
+    .join(",");
+
+  await drive.files.update({
+    fileId,
+    addParents: destinationFolderId,
+    removeParents: removeParents || undefined,
+    fields: "id, parents",
+    supportsAllDrives: true,
+  });
 }
 
 export async function ensureDateFolder(
@@ -252,9 +336,17 @@ export async function uploadRenderedVideoToDrive(
 
   try {
     const createdAt = input.createdAt ? new Date(input.createdAt) : new Date();
-    const timestamp = formatTimestamp(createdAt);
-    const safeVariantId = input.variantId.replace(/[^a-zA-Z0-9._-]/g, "-");
-    const baseName = `${input.companyId}-${safeVariantId}-${timestamp}`;
+    const keyword = resolveRenderKeyword({
+      keyword: input.keyword,
+      caption: input.caption,
+      dmTemplate: input.dmTemplate,
+    });
+    const baseName = formatRenderDownloadBaseName({
+      companyId: input.companyId,
+      variantId: input.variantId,
+      keyword,
+      date: createdAt,
+    });
     const drive = await getDriveClient();
     const driveFolderId = await ensureDateFolder(drive, config.rootFolderId, createdAt);
     const video = await uploadFileToDrive({
@@ -279,6 +371,7 @@ export async function uploadRenderedVideoToDrive(
         variantId: input.variantId,
         sourceUrl: input.sourceUrl,
         title: input.title,
+        keyword,
         caption: input.caption,
         dmTemplate: input.dmTemplate,
         localPath: input.filePath,

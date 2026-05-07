@@ -1,5 +1,6 @@
 import "server-only";
 
+import { COMPANY_CONFIGS, type CompanyId } from "@/config/brand";
 import { DISCOVERY_CONFIG } from "@/config/discoverySources";
 import { redditProvider } from "./providers/redditProvider";
 import { xProvider } from "./providers/xProvider";
@@ -48,6 +49,15 @@ function emptyPlatformSummary() {
     errors: [] as string[],
     filterReasons: {} as Record<string, number>,
   };
+}
+
+function emptyCompanySummary(): DiscoveryScanSummary["perCompany"] {
+  return Object.fromEntries(
+    Object.keys(COMPANY_CONFIGS).map((companyId) => [
+      companyId,
+      { newCount: 0, bridgeRejectedCount: 0 },
+    ]),
+  ) as DiscoveryScanSummary["perCompany"];
 }
 
 function isFresh(candidate: CandidatePost, freshnessHours: number): boolean {
@@ -161,8 +171,9 @@ function cheapFilter(candidates: CandidatePost[], queue: QueueEntry[], config: D
 
     const existing = byId.get(candidate.id);
     if (
-      recentBridgeRejected(existing, "interviewcoder") &&
-      recentBridgeRejected(existing, "cluely")
+      Object.keys(COMPANY_CONFIGS).every((companyId) =>
+        recentBridgeRejected(existing, companyId as CompanyId),
+      )
     ) {
       bumpReason(filterReasons, candidate.platform, "recent bridge reject");
       continue;
@@ -277,10 +288,7 @@ export async function runDiscoveryScan(params: {
           x: emptyPlatformSummary(),
           linkedin: emptyPlatformSummary(),
         },
-        perCompany: {
-          interviewcoder: { newCount: 0, bridgeRejectedCount: 0 },
-          cluely: { newCount: 0, bridgeRejectedCount: 0 },
-        },
+        perCompany: emptyCompanySummary(),
       };
 
       const allCandidates: CandidatePost[] = [];
@@ -334,18 +342,14 @@ export async function runDiscoveryScan(params: {
       const merged = mergeCandidates(queue, kept, config.freshnessHours);
       summary.newCount = merged.newCount;
       summary.totalQueued = merged.entries.length;
-      summary.perCompany.interviewcoder.newCount = merged.entries.filter(
-        (entry) => entry.statusByCompany.interviewcoder === "new",
-      ).length;
-      summary.perCompany.cluely.newCount = merged.entries.filter(
-        (entry) => entry.statusByCompany.cluely === "new",
-      ).length;
-      summary.perCompany.interviewcoder.bridgeRejectedCount = merged.entries.filter(
-        (entry) => entry.statusByCompany.interviewcoder === "bridge-rejected",
-      ).length;
-      summary.perCompany.cluely.bridgeRejectedCount = merged.entries.filter(
-        (entry) => entry.statusByCompany.cluely === "bridge-rejected",
-      ).length;
+      for (const companyId of Object.keys(COMPANY_CONFIGS) as CompanyId[]) {
+        summary.perCompany[companyId].newCount = merged.entries.filter(
+          (entry) => entry.statusByCompany[companyId] === "new",
+        ).length;
+        summary.perCompany[companyId].bridgeRejectedCount = merged.entries.filter(
+          (entry) => entry.statusByCompany[companyId] === "bridge-rejected",
+        ).length;
+      }
       summary.finishedAt = new Date().toISOString();
       summary.durationMs = Date.now() - new Date(startedAt).getTime();
 
@@ -374,10 +378,7 @@ export async function runDiscoveryScan(params: {
             x: emptyPlatformSummary(),
             linkedin: emptyPlatformSummary(),
           },
-          perCompany: {
-            interviewcoder: { newCount: 0, bridgeRejectedCount: 0 },
-            cluely: { newCount: 0, bridgeRejectedCount: 0 },
-          },
+          perCompany: emptyCompanySummary(),
         }
       );
     }

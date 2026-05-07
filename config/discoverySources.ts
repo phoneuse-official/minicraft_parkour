@@ -16,6 +16,16 @@ const DEFAULT_X_HANDLES: Record<CompanyId, string[]> = {
     "pramp",
   ],
   cluely: ["cluely", "im_roy_lee", "otter_ai", "firefliesai", "ReadAI_"],
+  luel: [
+    "luel_ai",
+    "LuelAI",
+    "scale_AI",
+    "huggingface",
+    "databricks",
+    "openai",
+    "anthropicai",
+    "runwayml",
+  ],
 };
 
 const DEFAULT_LINKEDIN_TARGET_URLS: Record<CompanyId, string[]> = {
@@ -37,6 +47,12 @@ const DEFAULT_LINKEDIN_TARGET_URLS: Record<CompanyId, string[]> = {
     "https://www.linkedin.com/company/fireflies-inc",
     "https://www.linkedin.com/company/fathom-video",
     "https://www.linkedin.com/company/readinc",
+  ],
+  luel: [
+    "https://www.linkedin.com/company/luel-ai",
+    "https://www.linkedin.com/company/scale-ai",
+    "https://www.linkedin.com/company/huggingface",
+    "https://www.linkedin.com/company/databricks",
   ],
 };
 
@@ -97,6 +113,17 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
         "productivity",
         "startups",
       ],
+      luel: [
+        "artificial",
+        "MachineLearning",
+        "datascience",
+        "datasets",
+        "DataHoarder",
+        "LanguageTechnology",
+        "LocalLLaMA",
+        "Futurology",
+        "videography",
+      ],
     },
   },
   x: {
@@ -114,6 +141,10 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
       cluely: mergeTargets(
         DEFAULT_X_HANDLES.cluely,
         process.env.DISCOVERY_X_HANDLES_CLUELY,
+      ),
+      luel: mergeTargets(
+        DEFAULT_X_HANDLES.luel,
+        process.env.DISCOVERY_X_HANDLES_LUEL,
       ),
     },
     searchQueries: {
@@ -149,6 +180,17 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
         "interview nerves",
         "AI meeting assistant",
       ],
+      luel: [
+        "AI training data marketplace",
+        "rights cleared AI training data",
+        "multimodal dataset licensing",
+        "AI data contributors",
+        "video dataset AI training",
+        "audio dataset AI training",
+        "synthetic data limitations",
+        "AI copyright lawsuit training data",
+        "data licensing generative AI",
+      ],
     },
     minEngagement: 5,
   },
@@ -162,6 +204,10 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
       cluely: mergeTargets(
         DEFAULT_LINKEDIN_TARGET_URLS.cluely,
         process.env.DISCOVERY_LINKEDIN_HANDLES_CLUELY,
+      ),
+      luel: mergeTargets(
+        DEFAULT_LINKEDIN_TARGET_URLS.luel,
+        process.env.DISCOVERY_LINKEDIN_HANDLES_LUEL,
       ),
     },
   },
@@ -188,6 +234,16 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
         "sales call AI assistant live coaching 2026",
         "job interview AI assistant candidates 2026",
         "meeting productivity AI assistant statistics 2026",
+      ],
+      luel: [
+        "AI training data marketplace 2026 report",
+        "rights cleared AI training data licensing 2026",
+        "multimodal dataset market 2026",
+        "AI training data copyright lawsuit 2026",
+        "video audio image dataset licensing AI 2026",
+        "data labeling synthetic data limitations 2026",
+        "enterprise AI data procurement training datasets",
+        "creator data licensing AI marketplace",
       ],
     },
   },

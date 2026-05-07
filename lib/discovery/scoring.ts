@@ -32,14 +32,14 @@ const scoreSchema = {
     brandSafetyReason: { type: "string" },
     perCompany: {
       type: "array",
-      minItems: 2,
-      maxItems: 2,
+      minItems: Object.keys(COMPANY_CONFIGS).length,
+      maxItems: Object.keys(COMPANY_CONFIGS).length,
       items: {
         type: "object",
         additionalProperties: false,
         required: ["companyId", "topicFit", "bridgeable", "reason"],
         properties: {
-          companyId: { type: "string", enum: ["interviewcoder", "cluely"] },
+          companyId: { type: "string", enum: Object.keys(COMPANY_CONFIGS) },
           topicFit: { type: "number" },
           bridgeable: { type: "number" },
           reason: { type: "string" },
@@ -59,7 +59,7 @@ export function assessBrandSafety(candidate: Pick<CandidatePost, "title" | "text
 } {
   const text = `${candidate.title ?? ""} ${candidate.text}`.toLowerCase();
   const namesProduct =
-    /\b(interview coder|interviewcoder|cluely|final round ai|finalround ai|finalroundai)\b/.test(text);
+    /\b(interview coder|interviewcoder|cluely|luel|luel ai|luel\.ai|final round ai|finalround ai|finalroundai)\b/.test(text);
   const makesDetectionClaim =
     /\b(detectable|detected|undetectable|detection|caught|flagged|banned|proof|exposed|scam|cheat|cheating)\b/.test(text);
   const strongNegative =
@@ -87,7 +87,7 @@ export function rawVelocity(candidate: CandidatePost): number {
     const text = `${candidate.title ?? ""} ${candidate.text}`.toLowerCase();
     const hasNumber = /\b\d+(?:\.\d+)?\b|percent|billion|million|thousand/i.test(text);
     const hasNamedEntity =
-      /\b(meta|google|openai|anthropic|nvidia|salesforce|atlassian|microsoft|amazon|xai|purdue|stanford|mit|faang|linkedin|andrew ng|jensen|sam altman|shrm|gallup|reuters|bloomberg|fortune|cnbc)\b/.test(text);
+      /\b(meta|google|openai|anthropic|nvidia|salesforce|atlassian|microsoft|amazon|xai|purdue|stanford|mit|faang|linkedin|luel|scale ai|hugging face|databricks|andrew ng|jensen|sam altman|shrm|gallup|reuters|bloomberg|fortune|cnbc)\b/.test(text);
     return 8 + (hasNumber ? 8 : 0) + (hasNamedEntity ? 8 : 0);
   }
 
@@ -131,11 +131,11 @@ function heuristicScores(candidate: CandidatePost, velocity: number): CandidateS
   const text = `${candidate.title ?? ""} ${candidate.text}`.toLowerCase();
   const scores = defaultScores();
   const brandSafety = assessBrandSafety(candidate);
-  const hasNamedEntity = /\b(meta|google|openai|anthropic|nvidia|salesforce|atlassian|microsoft|amazon|xai|purdue|stanford|mit|faang|linkedin|andrew ng|jensen|sam altman|benioff|shrm|gallup|reuters|bloomberg|fortune|cnbc|gartner|mckinsey)\b/.test(text);
+  const hasNamedEntity = /\b(meta|google|openai|anthropic|nvidia|salesforce|atlassian|microsoft|amazon|xai|purdue|stanford|mit|faang|linkedin|luel|scale ai|hugging face|databricks|andrew ng|jensen|sam altman|benioff|shrm|gallup|reuters|bloomberg|fortune|cnbc|gartner|mckinsey)\b/.test(text);
   const hasNumber = /\b\d+(?:\.\d+)?\b|percent|billion|million|thousand/.test(text);
   const hasReportSignal = /\b(report|survey|study|index|data|research|analysis|forecast|2026|2025)\b/.test(text);
   const hasContradiction = /(laid off|layoff|fired|rejected|ghosted|hired|hiring|same week|but|while|instead|not google|zero offers|1000|thousand|billion|percent|salary|median|shortage|gap|decline|increase|surge|drop|doubled)/.test(text);
-  const hasLens = /(ai washing|tier|pre-sorted|agent|tokens|capital|unicorn|skills gap|job market|interview|leetcode|resume|salary progression|ghost job|ats|hiring funnel|coding assessment)/.test(text);
+  const hasLens = /(ai washing|tier|pre-sorted|agent|tokens|capital|unicorn|skills gap|job market|interview|leetcode|resume|salary progression|ghost job|ats|hiring funnel|coding assessment|training data|dataset|data marketplace|data licensing|rights-cleared|rights cleared|multimodal|synthetic data|creator data|data procurement)/.test(text);
   const directFit = /(interview|leetcode|coding interview|technical interview|onsite|oa|live coding|system design|ai interview tool|candidate.*ai|resume|applications|job search|offer|ghosted)/.test(text);
   const softFit = /(salary|hiring|layoff|skills|ai engineer|new grad|career|faang|software engineer|job market)/.test(text);
   scores.materialGrade = candidate.platform === "web" && hasNamedEntity && hasNumber && (hasReportSignal || hasLens)
@@ -187,9 +187,13 @@ function heuristicScores(candidate: CandidatePost, velocity: number): CandidateS
         ? /(interview|leetcode|coding|system design|edge case|algorithm|technical|onsite|faang|oa)/.test(text)
           ? candidate.platform === "web" ? 92 : 85
           : topicFit
-        : /(call|meeting|interview|salary|negotia|prompt|answer|conversation|screen)/.test(text)
-          ? 85
-          : topicFit;
+        : company.id === "cluely"
+          ? /(call|meeting|interview|salary|negotia|prompt|answer|conversation|screen)/.test(text)
+            ? 85
+            : topicFit
+          : /(training data|dataset|datasets|data marketplace|data licensing|rights-cleared|rights cleared|multimodal|synthetic data|data labeling|labeling|annotation|creator data|video data|audio data|image data|data procurement|model training|copyright|data marketplace)/.test(text)
+            ? candidate.platform === "web" ? 92 : 85
+            : topicFit;
     scores.topicFit[company.id] = topicFit;
     scores.bridgeable[company.id] = bridgeable;
     const verification =

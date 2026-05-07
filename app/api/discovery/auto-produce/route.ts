@@ -32,6 +32,7 @@ export async function POST(req: Request) {
     variantsPerCandidate?: unknown;
     maxRenders?: unknown;
     scanFirst?: unknown;
+    scanResetFirst?: unknown;
     renderQuality?: unknown;
     productionMode?: unknown;
   } = {};
@@ -56,6 +57,7 @@ export async function POST(req: Request) {
         variantsPerCandidate: parsePositiveInt(body.variantsPerCandidate, 1, 4),
         maxRenders: parsePositiveInt(body.maxRenders, 1, 5),
         scanFirst: body.scanFirst !== false,
+        scanResetFirst: body.scanResetFirst !== false,
         renderQuality: body.renderQuality === "draft" ? "draft" : "final",
         productionMode: parseProductionMode(body.productionMode),
         onProgress: (event: AutoProduceProgress) => send("progress", event),

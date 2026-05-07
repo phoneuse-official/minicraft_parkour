@@ -14,6 +14,60 @@ export type SelectedBackgroundVideo = {
   startSec: number;
 };
 
+export type CaptionPresetId =
+  | "bottom-center"
+  | "top-center"
+  | "lower-left"
+  | "lower-right"
+  | "speaker-split"
+  | "broll-aware";
+
+export type CharacterPresetId =
+  | "peter-left-stewie-right"
+  | "peter-right-stewie-left"
+  | "active-side-large"
+  | "reaction-corner";
+
+export type CaptionPaletteId =
+  | "classic-yellow"
+  | "mint-white"
+  | "sky-gold"
+  | "pink-lemon"
+  | "red-white";
+
+export type BrollStyleId =
+  | "editorial-real"
+  | "familyguy-cartoon"
+  | "meme-reaction"
+  | "data-heavy"
+  | "mixed-fast";
+
+export type MotionPresetId =
+  | "subtle-zoom"
+  | "pop-shake"
+  | "slide-snap"
+  | "float-bob";
+
+export type DuplicateRisk = {
+  level: "low" | "medium" | "high";
+  reasons: string[];
+};
+
+export type CreativeVisualStyle = {
+  profileSlot: number;
+  captionPreset: CaptionPresetId;
+  characterPreset: CharacterPresetId;
+  captionPalette: CaptionPaletteId;
+  brollStyle: BrollStyleId;
+  motionPreset: MotionPresetId;
+  backgroundId?: string | null;
+  backgroundStartBucket?: number | null;
+  backgroundTags?: string[];
+  creativeFingerprint?: string;
+  duplicateRisk?: DuplicateRisk;
+  creativeDiversityScore?: number;
+};
+
 export function isSelectedBackgroundVideo(
   value: unknown,
 ): value is SelectedBackgroundVideo {
@@ -136,6 +190,7 @@ export type GenerateResponse = {
   companyId: CompanyId;
   companyAssetFolder: string;
   background: SelectedBackgroundVideo | null;
+  visualStyle?: CreativeVisualStyle;
   segments: RenderedSegment[];
   qualityReport?: {
     brollSkipped: Array<{
@@ -165,6 +220,26 @@ export type GenerateResponse = {
       dataVisualCount?: number;
       reactionVisualCount?: number;
       brollQualityScore?: number;
+      brollDistribution?: {
+        totalDurationSec: number;
+        beatStartsSec: number[];
+        firstBeatSec?: number;
+        lastBeatSec?: number;
+        maxGapSeconds: number;
+        frontLoaded: boolean;
+      };
+      maxVisualGapSeconds?: number;
+      brollStyleWarnings?: string[];
+    };
+    creativeDiversity?: {
+      profileSlot: number;
+      creativeFingerprint?: string;
+      creativeDiversityScore?: number;
+      duplicateRisk?: DuplicateRisk;
+      backgroundId?: string | null;
+      layout?: string;
+      characterPreset?: string;
+      brollStyle?: string;
     };
   };
 };
@@ -187,6 +262,11 @@ export type FrameCaptionGroup = {
     lines: string[];
     tooDense?: boolean;
     yPercent?: number;
+    xPercent?: number;
+    maxWidth?: number;
+    textAlign?: "left" | "center" | "right";
+    anchor?: "left" | "center" | "right";
+    themeId?: CaptionPaletteId;
   };
 };
 
@@ -215,6 +295,7 @@ export type MainCompositionInputProps = {
   companyId: CompanyId;
   companyAssetFolder: string;
   background: SelectedBackgroundVideo | null;
+  visualStyle?: CreativeVisualStyle;
   segments: FrameSegment[];
 };
 

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { access, readdir } from "node:fs/promises";
+import { access, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { CHARACTERS } from "@/config/characters";
@@ -17,10 +17,17 @@ import { searchKlipyGifs } from "./klipy";
 import { generateImageWithOpenAI, openaiStructuredOutput } from "./openai";
 import { normalizeForMatch } from "./parseScript";
 import { searchSerpApiImages } from "./serpapi";
-import type { PlannedBroll, PlannedSegment, RenderedBroll, Word } from "./types";
+import type {
+  CreativeVisualStyle,
+  PlannedBroll,
+  PlannedSegment,
+  RenderedBroll,
+  Word,
+} from "./types";
 
 const ASSETS_DIR = path.join(process.cwd(), "public", "assets");
 const PRODUCT_IMAGES_DIR = path.join(ASSETS_DIR, "product-images");
+const REACTION_MANIFEST_PATH = path.join(ASSETS_DIR, "reactions", "manifest.json");
 const MAX_MEDIA_BYTES = 8_000_000;
 
 type DownloadedImage = {
@@ -43,6 +50,20 @@ type SearchImageCandidate = {
   width: number | null;
   height: number | null;
 };
+
+type LocalReactionAsset = {
+  file: string;
+  category: string;
+  title: string;
+  tags: string[];
+  autoUse?: boolean;
+  license?: string;
+  source?: string;
+  sourceUrl?: string;
+  priority?: number;
+};
+
+let localReactionAssetsCache: LocalReactionAsset[] | null = null;
 
 type VisionResult = {
   winnerId: string;
@@ -82,20 +103,36 @@ async function listBrandAssets(company: CompanyConfig): Promise<string[]> {
       .filter((entry) => entry.isFile())
       .map((entry) => entry.name)
       .filter((name) => !characterImageFiles.has(name.toLowerCase()))
-      .filter((name) => /\.(png|jpg|jpeg|webp)$/i.test(name));
+      .filter((name) => /\.(png|jpg|jpeg|webp|svg)$/i.test(name));
   } catch {
     return [];
   }
 }
 
 function scoreBrandAsset(assetName: string, segment: PlannedSegment): number {
-  const haystack = `${assetName} ${segment.text} ${segment.brollPlan?.searchQuery ?? ""}`.toLowerCase();
-  const keywords = segment.text
+  const assetLower = assetName.toLowerCase();
+  const sourceText = `${segment.text} ${segment.brollPlan?.searchQuery ?? ""}`.toLowerCase();
+  const keywords = sourceText
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter((token) => token.length >= 4);
 
-  return keywords.reduce((sum, keyword) => sum + (haystack.includes(keyword) ? 1 : 0), 0);
+  let score = keywords.reduce((sum, keyword) => sum + (assetLower.includes(keyword) ? 1 : 0), 0);
+  const semanticMatches: Array<[RegExp, RegExp, number]> = [
+    [/luel-(logo|mark)/, /\bluel\b/, 5],
+    [/rights|license|cleared|copyright/, /\b(rights?|licensed?|license|cleared|copyright|lawsuit|permission|legal)\b/, 7],
+    [/verified|contributor|creator|upload/, /\b(verified|contributors?|creators?|upload|earn|monetize|recording)\b/, 7],
+    [/multimodal|video|audio|image|text/, /\b(multimodal|video|audio|image|text|domain-specific|dataset types?)\b/, 7],
+    [/enterprise|procurement|deal|buyer/, /\b(enterprise|procurement|buyer|buy|sourcing|teams?|customers?)\b/, 7],
+    [/pipeline|quality|review|marketplace|package/, /\b(pipeline|quality|review|marketplace|package|curated|train|training|model)\b/, 6],
+    [/payout|cash|earn/, /\b(payout|cash|earn|monetize|contributors?)\b/, 5],
+  ];
+  for (const [assetPattern, textPattern, bonus] of semanticMatches) {
+    if (assetPattern.test(assetLower) && textPattern.test(sourceText)) {
+      score += bonus;
+    }
+  }
+  return score;
 }
 
 async function listProductScreenshots(companyId: string): Promise<string[]> {
@@ -134,6 +171,7 @@ async function resolveProductScreenshotBroll(
 async function resolveBrandBroll(
   segment: PlannedSegment,
   company: CompanyConfig,
+  usedBrollUrls?: Set<string>,
 ): Promise<{
   url: string;
   source: "manual";
@@ -146,10 +184,11 @@ async function resolveBrandBroll(
   }
 
   const winner = assets
+    .filter((assetName) => !usedBrollUrls?.has(`/assets/${company.assetFolder}/${assetName}`))
     .map((assetName) => ({ assetName, score: scoreBrandAsset(assetName, segment) }))
     .sort((left, right) => right.score - left.score)[0];
 
-  if (!winner || winner.score <= 0) {
+  if (!winner || winner.score < 5) {
     return null;
   }
 
@@ -217,10 +256,14 @@ function looksLikeGenericStockCandidate(candidate: SearchImageCandidate): boolea
 
 function mentionsProductUiOrPricing(text: string, company: CompanyConfig): boolean {
   const lower = text.toLowerCase();
-  return (
+  const mentionsBrand =
     lower.includes(company.name.toLowerCase()) ||
-    /\b(interviewcoder|interview coder|cluely|pricing table|choose plan|checkout|subscribe|subscription|basic plan|pro plan|premium plan|limited-time offer|discount code|plans?|monthly|per month)\b/.test(lower)
-  );
+    /\b(interviewcoder|interview coder|cluely|luel ai|luel\.ai)\b/.test(lower);
+  const pricingOrOffer =
+    /\b(pricing table|choose plan|checkout|subscribe|subscription|basic plan|pro plan|premium plan|limited-time offer|discount code|plans?|monthly|per month)\b/.test(lower);
+  const explicitProductUi =
+    /\b(branded app|product ui|product screenshot|pricing screenshot|website screenshot|homepage|landing page|login|checkout|dashboard ui|interface mockup)\b/.test(lower);
+  return pricingOrOffer || (mentionsBrand && explicitProductUi);
 }
 
 function requiresRealScreenshot(text: string): boolean {
@@ -253,11 +296,28 @@ function canGenerateSyntheticBroll(segment: PlannedSegment, company: CompanyConf
   return true;
 }
 
-function buildSyntheticBrollPrompt(segment: PlannedSegment): string {
+function brollStyleDescriptor(visualStyle?: CreativeVisualStyle): string {
+  switch (visualStyle?.brollStyle) {
+    case "editorial-real":
+      return "realistic tech-news editorial still, clean lens, office or city context, grounded human scene, restrained color";
+    case "familyguy-cartoon":
+      return "adult animated sitcom-style still, flat readable shapes, funny expressions, grounded everyday setting, not surreal";
+    case "meme-reaction":
+      return "short-form reaction meme still, expressive face, simple readable composition, playful but not psychedelic";
+    case "data-heavy":
+      return "clean data-driven visual metaphor, dashboards, job boards, money, charts, strong contrast, no readable text";
+    case "mixed-fast":
+      return "fast-cut social video still, clear subject, punchy color accents, realistic or sitcom-adjacent, not chaotic";
+    default:
+      return "balanced short-form B-roll still, realistic tech-news editorial or adult animated sitcom style";
+  }
+}
+
+function buildSyntheticBrollPrompt(segment: PlannedSegment, visualStyle?: CreativeVisualStyle): string {
   const plan = segment.brollPlan;
   const basePrompt = plan?.generationPrompt.trim();
   if (basePrompt) {
-    return basePrompt;
+    return `${brollStyleDescriptor(visualStyle)}. ${basePrompt}`;
   }
 
   const visualType = plan?.visualType ?? "generated";
@@ -267,7 +327,7 @@ function buildSyntheticBrollPrompt(segment: PlannedSegment): string {
   ].join(" ").replace(/\s+/g, " ").trim();
 
   const style =
-    "balanced short-form B-roll still, comedic editorial style, realistic tech workplace mixed with adult animated sitcom energy, clean composition, natural colors with some punchy accents, funny but not surreal, not a corporate slide, not a stock photo, not horror, not doom, not psychedelic, not acid-trip, not emoji mascot, not giant smiley face, not demonic, avoid red and orange dominated palettes";
+    `${brollStyleDescriptor(visualStyle)}, clean composition, natural colors with punchy blue green yellow or pink accents, funny but not surreal, not a corporate slide, not a stock photo, not horror, not doom, not psychedelic, not acid-trip, not toxic gas, not poison fog, not emoji mascot, not giant smiley face, not demonic, avoid red and orange dominated palettes`;
 
   if (visualType === "company_visual") {
     return `${style}. A tech-company scene inspired by: ${subject}. Use offices, laptops, recruiters, engineers, money, hiring boards, layoff notices, or city buildings. Keep it semi-realistic or adult animated sitcom style. No real logos and no readable text.`;
@@ -374,29 +434,18 @@ function extractPlaybookCardLines(text: string): string[] {
   return Array.from(new Set(lines)).slice(0, 4);
 }
 
-function extractReactionCardLines(text: string): string[] {
-  const reactionLines = extractSentences(text)
-    .filter((sentence) =>
-      /\b(wait|hold on|bro|dude|what|wild|insane|diabolical|terrifying|brutal|stressful|hanging|forget|screwed|cooked|panic|brain|actually)\b/i.test(sentence),
-    )
-    .map(cleanCardLine)
-    .filter((line): line is string => Boolean(line));
-
-  return Array.from(new Set(reactionLines)).slice(0, 2);
-}
-
 function hasProcessSignal(text: string): boolean {
   return /\b(sequence|process|stage|order|checklist|tracker|reminder|team matching|hiring committee|candidate packet|packet|limbo|matched|interview loop|onsite|screen|rounds?)\b/i.test(text);
 }
 
 function hasCompanySignal(text: string): boolean {
-  return /\b(microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|apple|tesla|salesforce|oracle|bloomberg|visa|bny|github|linkedin|leetcode|faang)\b/i.test(text);
+  return /\b(microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|luel|scale ai|hugging face|databricks|apple|tesla|salesforce|oracle|bloomberg|visa|bny|github|linkedin|leetcode|faang)\b/i.test(text);
 }
 
 function extractSourceReceiptLines(text: string, query: string): string[] {
   const source = `${text} ${query}`;
   const hasReceiptSignal =
-    /\b(github|repo|article|news|report|posting|posted|job posting|website|site|linkedin|glassdoor|reuters|bloomberg|axios|wsj|techcrunch|fortune|usatoday|usa today|microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|sam altman|andrew ng|jensen huang|satya nadella)\b/i.test(source);
+    /\b(github|repo|article|news|report|posting|posted|job posting|website|site|linkedin|glassdoor|reuters|bloomberg|axios|wsj|techcrunch|fortune|usatoday|usa today|microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|luel|scale ai|hugging face|databricks|dataset|training data|sam altman|andrew ng|jensen huang|satya nadella)\b/i.test(source);
 
   if (!hasReceiptSignal) {
     return [];
@@ -422,16 +471,21 @@ function resolveCardBroll(segment: PlannedSegment, company: CompanyConfig): {
   const visualType =
     (rawVisualType === "company_visual" || rawVisualType === "person_visual") && hasNonYearNumber(source)
       ? "data_card"
-      : rawVisualType === "company_visual" || rawVisualType === "person_visual"
-        ? "source_receipt"
-      : rawVisualType === "source_receipt" && hasProcessSignal(source)
+    : rawVisualType === "company_visual" || rawVisualType === "person_visual"
+        ? "none"
+    : rawVisualType === "source_receipt" && hasNonYearNumber(source)
+      ? "data_card"
+    : rawVisualType === "reaction_meme"
+        ? "none"
+    : rawVisualType === "source_receipt" && hasProcessSignal(source)
         ? "playbook_card"
-      : normalizeVisualType(rawVisualType);
+    : rawVisualType === "source_receipt"
+      ? "none"
+    : normalizeVisualType(rawVisualType);
   if (
     visualType !== "data_card" &&
     visualType !== "source_receipt" &&
     visualType !== "playbook_card" &&
-    visualType !== "reaction_card" &&
     visualType !== "chart"
   ) {
     return null;
@@ -444,24 +498,18 @@ function resolveCardBroll(segment: PlannedSegment, company: CompanyConfig): {
   const kind =
     visualType === "playbook_card"
       ? "playbook_card"
-      : visualType === "reaction_card"
-        ? "reaction_card"
       : visualType === "source_receipt"
         ? "source_receipt"
         : "data_card";
   const title =
     kind === "playbook_card"
       ? "THE PLAYBOOK"
-      : kind === "reaction_card"
-        ? "PETER.EXE"
       : kind === "source_receipt"
         ? "SOURCE RECEIPT"
         : "DATA SHOCK";
   const lines =
     kind === "playbook_card"
       ? extractPlaybookCardLines(segment.text)
-      : kind === "reaction_card"
-        ? extractReactionCardLines(segment.text)
       : kind === "source_receipt"
         ? extractSourceReceiptLines(segment.text, segment.brollPlan?.searchQuery ?? "")
         : extractDataCardLines(segment.text);
@@ -470,8 +518,6 @@ function resolveCardBroll(segment: PlannedSegment, company: CompanyConfig): {
       ? lines
       : kind === "playbook_card" && hasProcessSignal(source)
         ? extractSentences(segment.text).map(cleanCardLine).filter((line): line is string => Boolean(line)).slice(0, 3)
-        : kind === "reaction_card"
-          ? extractSentences(segment.text).map(cleanCardLine).filter((line): line is string => Boolean(line)).slice(0, 2)
         : kind === "source_receipt" && hasCompanySignal(source)
           ? [
               cleanCardLine(segment.brollPlan?.searchQuery ?? ""),
@@ -485,7 +531,7 @@ function resolveCardBroll(segment: PlannedSegment, company: CompanyConfig): {
   return {
     url: encodeCardBroll({
       kind,
-      eyebrow: "INTERVIEW PETER",
+      eyebrow: company.followHandle.toUpperCase(),
       title,
       lines: fallbackLines,
     }),
@@ -758,15 +804,175 @@ async function resolveManualBroll(
   };
 }
 
+async function loadLocalReactionAssets(): Promise<LocalReactionAsset[]> {
+  if (localReactionAssetsCache) {
+    return localReactionAssetsCache;
+  }
+
+  try {
+    const raw = await readFile(REACTION_MANIFEST_PATH, "utf8");
+    const parsed = JSON.parse(raw) as { assets?: unknown };
+    const assets = Array.isArray(parsed.assets) ? parsed.assets : [];
+    const normalizedAssets: LocalReactionAsset[] = [];
+    for (const asset of assets) {
+      const item = asset as Partial<LocalReactionAsset>;
+      if (typeof item.file !== "string" || !item.file.startsWith("reactions/")) {
+        continue;
+      }
+      normalizedAssets.push({
+        file: item.file,
+        category: typeof item.category === "string" ? item.category : "reaction",
+        title: typeof item.title === "string" ? item.title : item.file,
+        tags: Array.isArray(item.tags) ? item.tags.filter((tag): tag is string => typeof tag === "string") : [],
+        autoUse: item.autoUse !== false,
+        license: typeof item.license === "string" ? item.license : undefined,
+        source: typeof item.source === "string" ? item.source : undefined,
+        sourceUrl: typeof item.sourceUrl === "string" ? item.sourceUrl : undefined,
+        priority: typeof item.priority === "number" ? item.priority : undefined,
+      });
+    }
+    localReactionAssetsCache = normalizedAssets;
+  } catch {
+    localReactionAssetsCache = [];
+  }
+
+  return localReactionAssetsCache ?? [];
+}
+
+function localReactionMediaType(file: string): "image" | "gif" | "video" {
+  const lower = file.toLowerCase();
+  if (lower.endsWith(".mp4") || lower.endsWith(".webm") || lower.endsWith(".mov")) {
+    return "video";
+  }
+  if (lower.endsWith(".gif")) {
+    return "gif";
+  }
+  return "image";
+}
+
+function canAutoUseLocalReactionAsset(asset: LocalReactionAsset): boolean {
+  if (asset.autoUse === false) {
+    return false;
+  }
+  const license = asset.license ?? "";
+  return !/\bGPL\b|CC BY-SA/i.test(license);
+}
+
+function scoreLocalReactionAsset(queryText: string, asset: LocalReactionAsset): number {
+  const haystack = normalizeForMatch(
+    [
+      asset.category,
+      asset.title,
+      ...asset.tags,
+    ].join(" "),
+  );
+  const query = normalizeForMatch(queryText);
+  const queryWords = query.split(/\s+/).filter((word) => word.length >= 3);
+  let score = Math.max(0, Math.min(10, ((asset.priority ?? 0) - 80) / 2));
+  for (const word of queryWords) {
+    if (haystack.includes(word)) {
+      score += 3;
+    }
+  }
+
+  const categoryBoosts: Array<[RegExp, string[]]> = [
+    [/\b(wait|waiting|slow|timeout|deadline|timer|clock|stuck|queue)\b/i, ["waiting", "loading"]],
+    [/\b(confused|what|question|huh|math|lost|side eye|suspicious|fishy|calculation|numbers?)\b/i, ["confused", "confusion", "confused_math", "thinking", "side_eye", "shocked", "comment_chaos"]],
+    [/\b(facepalm|mistake|dumb|stupid|again|brutal|diabolical)\b/i, ["facepalm", "side_eye", "shocked", "cooked"]],
+    [/\b(cooked|over|doomed|rip|dead|destroyed|wrecked|damage|brutal|job market)\b/i, ["cooked", "facepalm", "shocked"]],
+    [/\b(brain|mind|freeze|blank|think|thinking|forgot|choke|processing|buffering|mind blown|realization|wild|insane)\b/i, ["brain", "thinking", "confusion", "mind_blown", "brain_freeze", "brain_buffering"]],
+    [/\b(panic|crash|error|bug|fail|failed|meltdown|code|leetcode|typing|keyboard|debug|computer|terminal)\b/i, ["panic", "computer_reaction", "computer_meltdown", "loading", "typing", "typing_fast", "typing_panic", "error_meltdown"]],
+    [/\b(money|salary|pay|paid|cash|dollar|offer|comp|tc|bonus|payout|venmo|side hustle|hour)\b/i, ["money", "celebration", "money_rain", "offer", "empty_wallet"]],
+    [/\b(win|finally|success|celebrate|offer|hired|accepted|opportunity|moment)\b/i, ["celebration", "money", "offer", "main_character"]],
+    [/\b(ghosted|ghost|recruiter|reply|response|invisible|resume|application|ats)\b/i, ["ghosted", "facepalm", "waiting", "npc_loop"]],
+    [/\b(chart|graph|percent|percentage|up|down|layoff|laid off|hiring|jobs|headcount|data|metric)\b/i, ["money", "confusion", "confused_math", "mind_blown", "shocked", "receipt_leak"]],
+    [/\b(receipt|proof|caught|screenshot|source|leak|exposed|posted|evidence|called out)\b/i, ["proof", "receipt_leak", "shocked", "popcorn_drama"]],
+    [/\b(red flag|warning|risk|risky|reject|rejected|blocked|bad sign|unsafe)\b/i, ["red_flag", "facepalm", "side_eye"]],
+    [/\b(comment section|comments?|replies|ratio|no way|bro what|internet|viral|timeline)\b/i, ["comment_chaos", "doomscroll", "popcorn_drama"]],
+    [/\b(delulu|cope|copium|denial|fantasy|manifest|dream|believe|wishful)\b/i, ["copium", "side_eye"]],
+    [/\b(npc|loop|automated|robotic|copy paste|same answer|same thing|repetitive)\b/i, ["npc_loop", "typing_panic"]],
+    [/\b(drama|controversy|fight|watching|popcorn|messy|called out)\b/i, ["popcorn_drama", "comment_chaos"]],
+    [/\b(phone|camera roll|scroll|feed|creator|record|recording|video data|voice data|dataset|training data|contributor|luel)\b/i, ["doomscroll", "main_character", "empty_wallet", "receipt_leak"]],
+  ];
+
+  for (const [pattern, categories] of categoryBoosts) {
+    if (pattern.test(queryText) && categories.includes(asset.category)) {
+      score += 8;
+    }
+  }
+
+  return score;
+}
+
+async function resolveLocalReactionBroll(
+  segment: PlannedSegment,
+  usedBrollUrls?: Set<string>,
+): Promise<{
+  url: string;
+  source: "manual";
+  mediaType: "image" | "gif" | "video";
+  title?: string;
+  query?: string;
+  attributionUrl?: string;
+  attributionSource?: string;
+} | null> {
+  const assets = await loadLocalReactionAssets();
+  if (assets.length === 0) {
+    return null;
+  }
+
+  const queryText = [
+    segment.brollPlan?.reactionQuery ?? "",
+    segment.brollPlan?.searchQuery ?? "",
+    segment.text,
+  ].join(" ");
+  const candidates = assets
+    .filter(canAutoUseLocalReactionAsset)
+    .map((asset) => {
+      const url = `/assets/${asset.file}`;
+      return {
+        asset,
+        url,
+        score: scoreLocalReactionAsset(queryText, asset),
+      };
+    })
+    .filter((candidate) => !usedBrollUrls?.has(candidate.url))
+    .sort((a, b) => {
+      if (b.score !== a.score) {
+        return b.score - a.score;
+      }
+      const hashA = hashValue(`${queryText}:${a.asset.file}`);
+      const hashB = hashValue(`${queryText}:${b.asset.file}`);
+      return hashA.localeCompare(hashB);
+    });
+
+  const winner = candidates[0];
+  if (!winner || winner.score < 5) {
+    return null;
+  }
+
+  return {
+    url: winner.url,
+    source: "manual",
+    mediaType: localReactionMediaType(winner.asset.file),
+    title: winner.asset.title,
+    query: segment.brollPlan?.reactionQuery || segment.brollPlan?.searchQuery || segment.text,
+    attributionUrl: winner.asset.sourceUrl,
+    attributionSource: [winner.asset.source, winner.asset.license].filter(Boolean).join(" · ") || undefined,
+  };
+}
+
 async function resolveReactionClipBroll(
   segment: PlannedSegment,
   usedBrollUrls?: Set<string>,
 ): Promise<{
   url: string;
-  source: "klipy" | "giphy";
-  mediaType: "video";
+  source: "manual" | "klipy" | "giphy";
+  mediaType: "image" | "gif" | "video";
   title?: string;
   query?: string;
+  attributionUrl?: string;
+  attributionSource?: string;
 } | null> {
   const reactionQuery = segment.brollPlan?.reactionQuery?.trim();
   if (!reactionQuery) {
@@ -807,17 +1013,18 @@ async function resolveReactionClipBroll(
     };
   }
 
-  return null;
+  return resolveLocalReactionBroll(segment, usedBrollUrls);
 }
 
 async function resolveAutoBroll(
   company: CompanyConfig,
   segment: PlannedSegment,
   usedBrollUrls?: Set<string>,
+  visualStyle?: CreativeVisualStyle,
 ): Promise<{
   url: string;
-  source: "brave" | "generated" | "klipy" | "giphy";
-  mediaType: "image" | "video";
+  source: "manual" | "brave" | "generated" | "klipy" | "giphy";
+  mediaType: "image" | "gif" | "video";
   title?: string;
   attributionUrl?: string;
   attributionSource?: string;
@@ -833,6 +1040,16 @@ async function resolveAutoBroll(
 
   const normalizedVisualType = normalizeVisualType(plan.visualType);
   const isReactionVisual = normalizedVisualType === "reaction_card";
+  const contextText = `${segment.text} ${plan.searchQuery} ${plan.visualReason}`.trim();
+  const isDataOrChartVisual =
+    plan.visualType === "data_visual" ||
+    plan.visualType === "chart" ||
+    normalizedVisualType === "data_card";
+  const isReceiptLikeVisual =
+    plan.visualType === "source_receipt" ||
+    plan.visualType === "proof" ||
+    plan.visualType === "proof_card" ||
+    plan.visualType === "screenshot";
   const preferSearchFirst = !isReactionVisual && shouldPreferSearchBroll(segment);
 
   if (!preferSearchFirst) {
@@ -873,11 +1090,11 @@ async function resolveAutoBroll(
         }
       }
     } catch (error) {
-    console.warn(
-      "[broll] Search fallback failed:",
-      error instanceof Error ? error.message : String(error),
-    );
-  }
+      console.warn(
+        "[broll] Search fallback failed:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
   }
 
   if (preferSearchFirst) {
@@ -890,12 +1107,18 @@ async function resolveAutoBroll(
   if (!canGenerateSyntheticBroll(segment, company)) {
     return null;
   }
+  if (isDataOrChartVisual && !hasNonYearNumber(contextText)) {
+    return null;
+  }
+  if (isReceiptLikeVisual) {
+    return null;
+  }
 
   try {
-    const syntheticPrompt = buildSyntheticBrollPrompt(segment);
+    const syntheticPrompt = buildSyntheticBrollPrompt(segment, visualStyle);
     const safePrompt = [
       syntheticPrompt,
-      "Use balanced colors: realistic office neutrals with tasteful blues, greens, yellows, or pink accents. Avoid psychedelic backgrounds, hallucination visuals, poison gas vibes, toxic smoke, giant emoji characters, huge smiley faces, doom, horror, hell, gore, demonic imagery, nightmare expressions, and red/orange dominant palettes. Do not include readable text, real logos, brand offer graphics, product UI, pricing tables, website screenshots, or fake app screens.",
+      "Use balanced colors: realistic office neutrals with tasteful blues, greens, yellows, or pink accents. Keep it readable and grounded. Tutorial overlay visuals may use generic unbranded phone screens, camera rolls, task lists, upload steps, consent/license checks, and payout receipts. Avoid psychedelic backgrounds, hallucination visuals, poison gas vibes, toxic smoke, giant emoji characters, huge smiley faces, doom, horror, hell, gore, demonic imagery, nightmare expressions, and red/orange dominant palettes. Do not include real logos, brand offer graphics, product pricing tables, branded website screenshots, or fake branded app screens.",
     ].join(" ");
     const bytes = await generateImageWithOpenAI(safePrompt);
     if (!validateImageBytes(bytes, "image/png")) {
@@ -931,8 +1154,9 @@ export async function resolveBrollForSegment(params: {
   words: Word[];
   durationSec: number;
   usedBrollUrls?: Set<string>;
+  visualStyle?: CreativeVisualStyle;
 }): Promise<RenderedBroll | null> {
-  const { company, segment, words, durationSec, usedBrollUrls } = params;
+  const { company, segment, words, durationSec, usedBrollUrls, visualStyle } = params;
 
   let resolved:
     | {
@@ -958,7 +1182,7 @@ export async function resolveBrollForSegment(params: {
   }
 
   if (!resolved) {
-    const candidate = await resolveBrandBroll(segment, company);
+    const candidate = await resolveBrandBroll(segment, company, usedBrollUrls);
     if (candidate && !usedBrollUrls?.has(candidate.url)) {
       resolved = { ...candidate, mediaType: "image" };
     }
@@ -972,7 +1196,7 @@ export async function resolveBrollForSegment(params: {
   }
 
   if (!resolved && segment.brollPlan) {
-    resolved = await resolveAutoBroll(company, segment, usedBrollUrls);
+    resolved = await resolveAutoBroll(company, segment, usedBrollUrls, visualStyle);
   }
 
   if (!resolved && segment.brollPlan) {

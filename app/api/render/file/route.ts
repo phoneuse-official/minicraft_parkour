@@ -2,18 +2,23 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { getCompanyConfig } from "@/config/brand";
-import { getGeneratedRenderPath } from "@/lib/generatedPaths";
+import {
+  getGeneratedRenderPath,
+  getGeneratedRenderPostTextPath,
+} from "@/lib/generatedPaths";
+import {
+  formatRenderDownloadBaseName,
+  readRenderedPostTextInfo,
+} from "@/lib/renderPostText";
 import { isSafeVariantId } from "@/lib/variant";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-function formatMtimeStamp(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return (
-    `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}` +
-    `-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
-  );
+function safeDate(value: string | undefined, fallback: Date): Date {
+  if (!value) return fallback;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.valueOf()) ? fallback : parsed;
 }
 
 export async function GET(req: Request) {
@@ -21,7 +26,7 @@ export async function GET(req: Request) {
   const company = getCompanyConfig(searchParams.get("companyId"));
   if (!company) {
     return Response.json(
-      { error: "`companyId` must be one of: interviewcoder, cluely." },
+      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
       { status: 400 },
     );
   }
@@ -32,6 +37,39 @@ export async function GET(req: Request) {
       { error: "`variantId` must be a lowercase slug." },
       { status: 400 },
     );
+  }
+
+  const format = searchParams.get("format");
+  const postInfo = await readRenderedPostTextInfo(company.id, variantId);
+
+  if (format === "text" || format === "post") {
+    const postTextPath = getGeneratedRenderPostTextPath(company.id, variantId);
+    let textStats;
+    try {
+      textStats = await stat(postTextPath);
+    } catch {
+      return Response.json(
+        { error: "No caption/DM text file found. Render first." },
+        { status: 404 },
+      );
+    }
+
+    const textBaseName = formatRenderDownloadBaseName({
+      companyId: company.id,
+      variantId,
+      keyword: postInfo?.keyword,
+      date: safeDate(postInfo?.renderedAt, textStats.mtime),
+    });
+    const nodeStream = createReadStream(postTextPath);
+    const webStream = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>;
+    return new Response(webStream, {
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Content-Length": String(textStats.size),
+        "Content-Disposition": `attachment; filename="${textBaseName}.txt"`,
+        "Cache-Control": "no-store",
+      },
+    });
   }
 
   const outputPath = getGeneratedRenderPath(company.id, variantId);
@@ -46,7 +84,14 @@ export async function GET(req: Request) {
     );
   }
 
-  const filename = `${company.id}-${variantId}-${formatMtimeStamp(stats.mtime)}.mp4`;
+  const filename =
+    postInfo?.videoFilename ??
+    `${formatRenderDownloadBaseName({
+      companyId: company.id,
+      variantId,
+      keyword: postInfo?.keyword,
+      date: safeDate(postInfo?.renderedAt, stats.mtime),
+    })}.mp4`;
   const nodeStream = createReadStream(outputPath);
   const webStream = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>;
 

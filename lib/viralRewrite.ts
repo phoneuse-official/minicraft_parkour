@@ -674,7 +674,10 @@ function validateBrandFit(
   if (
     brandBodyLines.length > 0 &&
     !brandBodyLines.some((line) =>
-      /(use|using|helps|saves|stops|gives|keeps|answers|prompts|structures|real time|backup|tradeoffs|meetings|interviews|calls)/.test(
+      (company.id === "luel"
+        ? /(help|helps|source|sources|sourcing|curate|curated|rights|licensed|license|dataset|datasets|data|marketplace|contributors|creator|enterprise|verified|procurement|buy|earn)/
+        : /(use|using|helps|saves|stops|gives|keeps|answers|prompts|structures|real time|backup|tradeoffs|meetings|interviews|calls)/
+      ).test(
         line.toLowerCase(),
       ),
     )
@@ -688,7 +691,10 @@ function validateBrandFit(
 
   if (
     !bridgeWindow.some((line) =>
-      /(help|helps|save|saves|stop|stops|answer|answers|structure|prompts|real time|live|call|calls|interview|interviews|meeting|meetings|edge|tradeoff|complexity|freeze|freezing|backup|brain)/.test(
+      (company.id === "luel"
+        ? /(data|dataset|datasets|rights|licensed|license|curated|marketplace|contributors|creator|enterprise|sourcing|procurement|scraping|copyright|model|training)/
+        : /(help|helps|save|saves|stop|stops|answer|answers|structure|prompts|real time|live|call|calls|interview|interviews|meeting|meetings|edge|tradeoff|complexity|freeze|freezing|backup|brain)/
+      ).test(
         line.toLowerCase(),
       ),
     )
@@ -705,7 +711,7 @@ function validateBrandFit(
   }
 
   if (!lastLine.toLowerCase().includes(company.discountCode.toLowerCase())) {
-    issues.push("ending is missing the configured discount code");
+    issues.push("ending is missing the configured CTA token");
   }
 
   if (countWords(lastLine.replace(/^(Peter|Stewie):\s*/i, "")) > 10) {
@@ -744,6 +750,7 @@ function buildPrompt(
   bridgePlan?: BridgePlan,
   extraGuidance?: string,
 ): string {
+  const luelShortMode = company.id === "luel";
   return [
     "You are turning a social post or technical source link into a short-form viral video script for a Minecraft parkour style video.",
     "This must feel like brainrot content for TikTok and Instagram Reels, but still grounded in the original source.",
@@ -756,17 +763,31 @@ function buildPrompt(
     "Peter should sound excited, exaggerated, and slightly dumb but confident.",
     "Stewie should sound sharp, skeptical, sarcastic, and witty.",
     "Every single script line must begin with either 'Peter:' or 'Stewie:'.",
-    "Each variant must contain 6 to 12 total lines.",
+    luelShortMode
+      ? "Each Luel variant must contain exactly 7 total dialogue lines in the fixed Luel 7-slot structure."
+      : "Each variant must contain 6 to 12 total lines.",
     "Peter must speak at least 3 lines.",
     "Stewie must speak at least 3 lines.",
     "The first 2 lines must contain a strong scroll-stopping hook.",
     "Alternate speakers naturally so it feels like a conversation, not a monologue.",
-    "Keep the script tight, punchy, conversational, and emotionally sticky.",
+    luelShortMode
+      ? "Keep each Luel script 180 to 230 words, with 160 to 250 as the hard range."
+      : "Keep the script tight, punchy, conversational, and emotionally sticky.",
     "The viewer should instantly feel surprise, curiosity, tension, or strong opinion.",
     "Make it eye-catching, high-conflict, and impossible to ignore.",
     company.contentFocusInstruction,
     `The company is ${company.name}, so the voice should feel ${company.voiceDescription}.`,
     company.productDescription,
+    company.officialFacts?.length
+      ? `Official ${company.name} facts: ${company.officialFacts.join(" ")}`
+      : "",
+    company.scriptGuardrails?.length
+      ? `Client quality guardrails: ${company.scriptGuardrails.join(" ")}`
+      : "",
+    luelShortMode ? luelAngleGuide() : "",
+    luelShortMode
+      ? "For Luel, Slot 5 must name Luel and explain it as a marketplace where AI companies pay verified contributors for useful training data. Do not use discount language. Do not say 15 to 30 dollars per hour unless the source explicitly says it."
+      : "",
     `${company.name} must be part of the story, not a random sponsor mention.`,
     `Core product hook: ${company.productHookLine}`,
     `Successful ${company.name}-friendly reels usually follow this structure:`,
@@ -782,7 +803,9 @@ function buildPrompt(
     `Strong solution examples: ${company.productSolutionLines.join(" | ")}`,
     "Do not bolt a generic CTA onto the end without teeing it up in the body of the script.",
     "Do not invent facts not grounded in the original post.",
-    "Optimize for retention in a 20-45 second vertical video.",
+    luelShortMode
+      ? "Optimize for a client-safe 60 to 80 second vertical video."
+      : "Optimize for retention in a 20-45 second vertical video.",
     "Avoid long corporate phrasing, soft intros, and generic advice language.",
     "Do not write narration paragraphs. Write crisp back-and-forth dialogue.",
     "Brainrot hook patterns to emulate:",
@@ -1031,7 +1054,7 @@ type ScriptTextOptions = {
 
 function hasInterviewScriptProvider(company: CompanyConfig): boolean {
   return (
-    company.id === "interviewcoder" &&
+    (company.id === "interviewcoder" || company.id === "luel") &&
     Boolean(process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY)
   );
 }
@@ -1090,6 +1113,8 @@ function stripBannedTtsSymbols(text: string): string {
     .replace(/https?:\/\/\S+/gi, "")
     .replace(/\bInterview\s+Coder\b/g, "InterviewCoder")
     .replace(/\binterviewcoder\.(it|com|ai|io|net)\b/gi, "interviewcoder.co")
+    .replace(/\bLuel\s+AI\b/g, "Luel")
+    .replace(/\bluel\.(it|com|co|io|net|org)\b/gi, "luel.ai")
     .replace(/[\[\]]/g, "")
     .replace(/—/g, ".")
     .replace(/–/g, ".")
@@ -1236,22 +1261,99 @@ function buildClaudeStyleGuide(examples: ClaudeScriptExample[]): string {
   ].join("\n\n");
 }
 
+function officialProductFacts(company: CompanyConfig): string[] {
+  if (company.officialFacts?.length) {
+    return company.officialFacts;
+  }
+  if (company.id === "interviewcoder") {
+    return [
+      "150000+ candidates/users.",
+      "Free download; AI features require subscription.",
+      "Monthly Pro is 299 dollars per month.",
+      "Lifetime Pro is 799 dollars one-time.",
+      "20+ undetectability features.",
+      "Zero documented detection cases.",
+      "Tested daily against interview platforms.",
+      "Supports audio for real-time guidance.",
+    ];
+  }
+  return [company.productDescription];
+}
+
+function productPlacementRules(company: CompanyConfig): string[] {
+  if (company.id === "luel") {
+    return [
+      "[LUEL CLIENT PLACEMENT]",
+      "This is client-grade Luel content. Quality beats volume. Do not make spammy, scammy, exaggerated, or get-rich-quick claims.",
+      "Luel should appear as the logical answer to a real AI data supply-chain problem: rights, licensing, verified contributors, multimodal data, enterprise procurement, or contributor monetization.",
+      "Do not frame Luel as a scraping tool. Do not imply companies can bypass copyright or harvest private data.",
+      "Do not invent dataset sizes, revenue, payouts, customer names, case studies, pricing, guarantees, or timelines.",
+      "Do not use discount language for Luel unless the source explicitly contains a promotion.",
+      "Preferred video pattern: AI labs need data. Random scraping is legally and qualitatively fragile. Creators and enterprises need a clean marketplace. Luel is that bridge.",
+      `End with exactly this CTA when a Luel CTA is appropriate: "${company.discountCtaText}"`,
+      "For pure industry-news sources, keep Luel as a soft payoff near the end. For source material directly about datasets or contributors, Luel may be named in the middle third.",
+    ];
+  }
+
+  if (company.id === "interviewcoder") {
+    return [
+      "[INTERVIEWCODER PLACEMENT]",
+      "Do not hard sell. Derive InterviewCoder from the logical chain.",
+      "Use the account strategy: audience growth matters more than pushing the product in every video.",
+      "In a 10-video block, only 3 to 4 videos should directly mention InterviewCoder. The other 6 to 7 should feel like pure knowledge with the product quietly in the DM.",
+      "Placement tiers:",
+      "Tier A pure knowledge: do not mention InterviewCoder in the video. CTA: Comment KEYWORD below. He'll DM you the full breakdown. Try not to embarrass yourself.",
+      "Tier B soft tie-in: one light mention only. CTA: Comment KEYWORD below. He'll DM you the data and the discount. Try not to embarrass yourself.",
+      "Tier C direct fit: interviews, applications, AI interview tools, job search bottlenecks, candidate AI usage. Naturally mention the InterviewCoder discount.",
+      "For Tier C, a middle-third Stewie line must conceptually preview the product without naming it. Mention a system, structure, tool, background recall, live support, or catching the candidate before they fall. Then the CTA may name the InterviewCoder discount.",
+      "Tier D dedicated push: only for feature launches, promos, or product milestones.",
+      "If the topic promotes authenticity, honesty, no AI, or avoiding AI assistance, force Tier A no matter what.",
+      "If the source is mostly industry philosophy, capital flows, salary rankings, layoffs mechanics, or broad AI trend analysis, use Tier A or B. Do not name InterviewCoder in the video.",
+      'Allowed frames: "the InterviewCoder discount", "Lifetime access", "150000+ users", "zero documented detection cases", "tested daily against every interview platform", "20+ undetectability features".',
+      'Forbidden frames: "cheap AI tool", "20 dollars a month", "the cheapest one", "white-collar price".',
+      "If the product bridge feels forced, keep the script strong and make the brand fit soft instead of stuffing the CTA.",
+    ];
+  }
+
+  return [
+    "[PRODUCT PLACEMENT]",
+    `Promote ${company.name} only when the source logic earns it.`,
+    `${company.name} must be part of the story, not a random sponsor mention.`,
+    `End with exactly this CTA when a product CTA is appropriate: "${company.discountCtaText}"`,
+    "If the product bridge feels forced, keep the script strong and make the brand fit soft instead of stuffing the CTA.",
+  ];
+}
+
+function luelAngleGuide(): string {
+  return [
+    "[LUEL ANGLE PRESETS]",
+    "Use one of these short-script angles only when the source or official facts support the concrete claims. If a number is unsupported, remove that number instead of inventing it.",
+    "Angle A CAPITAL FLOW: AI labs spend enormous money on training data while contributors record the data. Contrast capital flow versus ordinary contributors. Punchline: Same gold rush. Different shovels. Keyword SLICE.",
+    "Angle B DATA EXHAUSTED: Public web data is getting exhausted or legally risky, and frontier models need human video, voice, audio, and daily-life data. Punchline: The internet ran out. Your camera roll did not. Keyword DATA.",
+    "Angle C CAMERA ROLL GOLD: Ordinary phone videos, voice clips, walkthroughs, conversations, and daily-life footage can become training samples. Punchline: Your phone is sitting on a paycheck. Keyword ROLL.",
+    "Angle D FEED YOUR REPLACEMENT: Dark irony for tech workers. AI may replace jobs, but labs still need humans to train models right now. Punchline: Take the money. Train your replacement. Keyword FEED.",
+    "Angle E GOLD RUSH SLICE: AI infrastructure is a gold rush where regular people usually get nothing. Luel is a small slice for ordinary contributors with useful data. Punchline: Same gold rush. Different shovels. Keyword SLICE.",
+    "Angle F MULTILINGUAL PREMIUM: Non-English and bilingual voice/audio/video data can be more valuable when the source supports it. Do not claim 2 to 3x earnings unless source says it. Punchline: Your second language is the new premium asset. Keyword TONGUE.",
+    "Angle G SPECIALIZED NICHES: Specialized work footage, technical demonstrations, healthcare-style dialogue, robotics, industrial workflows, and domain data can be premium because generic data is cheaper. Punchline: Boring jobs are the new high-paying gigs. Keyword NICHE.",
+    "Fallback angle for weak sources: Angle E without unsupported dollar amounts. Focus on rights-cleared data and contributor-powered marketplace.",
+    "Luel keyword pool: LUEL, DATA, ROLL, FEED, SLICE, TONGUE, NICHE. Pick a unique unused keyword from this pool when possible.",
+  ].join("\n");
+}
+
 function buildInterviewWithPeterRules(company: CompanyConfig): string {
+  const luelShortMode = company.id === "luel";
   return [
     'You are the script writer for the "Interview with Peter" series.',
     "[SYSTEM RULES. DO NOT INCLUDE THIS SECTION IN OUTPUT]",
-    "The product being promoted is InterviewCoder from interviewcoder.co.",
-    "Brand constants never change: Product name is InterviewCoder, domain is interviewcoder.co, discount code is interviewpeter20.",
-    "The domain must never appear in the spoken video script. It may appear only in the DM template.",
+    `The product being promoted is ${company.name}.`,
+    `Brand constants never change: Product name is ${company.name}.`,
+    company.websiteUrl
+      ? `Official website for DM only: ${company.websiteUrl}. The domain must never appear in the spoken video script.`
+      : "Do not put raw domains in the spoken video script.",
     "Official product facts to use only when naturally relevant:",
-    "- 150000+ candidates/users.",
-    "- Free download; AI features require subscription.",
-    "- Monthly Pro is 299 dollars per month.",
-    "- Lifetime Pro is 799 dollars one-time.",
-    "- 20+ undetectability features.",
-    "- Zero documented detection cases.",
-    "- Tested daily against interview platforms.",
-    "- Supports audio for real-time guidance.",
+    ...officialProductFacts(company).map((fact) => `- ${fact}`),
+    company.scriptGuardrails?.length ? "Client-specific guardrails:" : "",
+    ...(company.scriptGuardrails ?? []).map((rule) => `- ${rule}`),
     "",
     "[CHARACTER LOCK]",
     "Peter is the victim, dim-witted, and slow on the uptake. He asks audience questions and reacts emotionally. He never explains complex concepts, never gives action advice, and never sounds smart.",
@@ -1271,16 +1373,26 @@ function buildInterviewWithPeterRules(company: CompanyConfig): string {
     'Peter only: "Bro" max 2 per script. Peter may use "Dude" or "Freakin" sparingly. Never use "HOLY CRAP".',
     "Never cross the libraries. Peter never says Stewie phrases. Stewie never says Peter phrases.",
     "",
-    "[TARGET LENGTH]",
-    "Write 330 to 390 spoken English words. This should land around 85 to 105 seconds at 160 to 170 words per minute. Absolute acceptable range is 300 to 430 words.",
+    luelShortMode ? luelAngleGuide() : "",
     "",
-    "[SCENE STRUCTURE, DEBATE LADDER]",
-    "Write 15 to 19 dialogue lines total. Do not use the old 7-line template.",
-    "The rhythm should feel like a debate, not a lecture: Stewie reveals one concrete fact, Peter interrupts, Stewie escalates, Peter reframes, Stewie exposes the playbook.",
-    "Use this order: 1. Stewie hook. 2. Peter interruption. 3. Stewie source/data proof. 4. Peter disbelief. 5. Stewie contradiction. 6. Peter reframes it in plain language. 7. Stewie playbook/mechanism. 8. Peter self-applies. 9. Stewie consequence/action. 10. Peter asks where to see it. 11. Stewie CTA.",
-    "Stewie may speak more lines than Peter, but never let Stewie lecture for more than 55 words in one line.",
-    "Peter should interrupt every 1 to 2 Stewie information blocks. At least 40 percent of dialogue lines should be Peter lines.",
-    "Include at least one Peter reframing line that compresses the thesis in plain language, such as: That's not retirement. That's a soft layoff.",
+    "[TARGET LENGTH]",
+    luelShortMode
+      ? "For Luel, write 180 to 230 spoken English words. Absolute acceptable range is 160 to 250 words."
+      : "Write 330 to 390 spoken English words. This should land around 85 to 105 seconds at 160 to 170 words per minute. Absolute acceptable range is 300 to 430 words.",
+    "",
+    luelShortMode ? "[SCENE STRUCTURE, LUEL 7-SLOT]" : "[SCENE STRUCTURE, DEBATE LADDER]",
+    luelShortMode
+      ? "Write exactly 7 dialogue lines in this fixed order: 1 Stewie hook. 2 Peter confused reaction. 3 Stewie source and product-fact context. 4 Peter upgraded reaction. 5 Stewie names Luel and explains the marketplace. 6 Peter asks what to do. 7 Stewie CTA."
+      : "Write 15 to 19 dialogue lines total. Do not use the old 7-line template.",
+    luelShortMode
+      ? "Slot 5 must name Luel by product name and must include a 4 to 10 word punchline specific to the selected Luel angle."
+      : "The rhythm should feel like a debate, not a lecture: Stewie reveals one concrete fact, Peter interrupts, Stewie escalates, Peter reframes, Stewie exposes the playbook.",
+    luelShortMode
+      ? "Peter lines must still be 5+ words. Stewie is condescending. Peter is confused. No reassurance."
+      : "Use this order: 1. Stewie hook. 2. Peter interruption. 3. Stewie source/data proof. 4. Peter disbelief. 5. Stewie contradiction. 6. Peter reframes it in plain language. 7. Stewie playbook/mechanism. 8. Peter self-applies. 9. Stewie consequence/action. 10. Peter asks where to see it. 11. Stewie CTA.",
+    luelShortMode ? "" : "Stewie may speak more lines than Peter, but never let Stewie lecture for more than 55 words in one line.",
+    luelShortMode ? "" : "Peter should interrupt every 1 to 2 Stewie information blocks. At least 40 percent of dialogue lines should be Peter lines.",
+    luelShortMode ? "" : "Include at least one Peter reframing line that compresses the thesis in plain language, such as: That's not retirement. That's a soft layoff.",
     "Include at least one short provocative punchline of 4 to 10 words in a Stewie line. It must be topic-specific, not generic practice, structure, or freeze framing.",
     "If the script uses industry jargon like L5, L4, IC6, OE, URA, PIP, TC, SWE, or DSA, define it in plain English before the audience needs it.",
     "",
@@ -1293,39 +1405,32 @@ function buildInterviewWithPeterRules(company: CompanyConfig): string {
     "Spell money and percentages: 200 thousand dollars, 20 percent, 1.5 billion.",
     'Use comma after vocative: "Peter, listen..." not "Peter. Listen..."',
     "No one-word, two-word, or four-word Peter reactions. Peter reactions must be 5+ words.",
-    "Never output markdown links or raw URLs in the script. Never output InterviewCoder.it. If a link belongs anywhere, it belongs only in the DM template as https://interviewcoder.co.",
+    `Never output markdown links or raw URLs in the script. Never corrupt the ${company.name} brand or domain. If a link belongs anywhere, it belongs only in the DM template${company.websiteUrl ? ` as ${company.websiteUrl}` : ""}.`,
     "Never output broken compound words like gatekeeper.internal. If a period ends a sentence, put a space before the next word.",
     "Output only dialogue lines starting with Stewie: or Peter: for the script. Do not output commentary, meta-instructions, formatting notes, or words like screenshottable, curious, punchline, hook, CTA, placement tier, or source material standards as dialogue.",
     "",
     "[CTA RULES]",
     'Use "He\'ll DM" in third person.',
     "KEYWORD must be one short, easy-to-comment ALL CAPS word, 3 to 8 letters, no numbers, no punctuation.",
-    "Prefer low-friction keywords people can type instantly: FREEZE, GHOST, LEVEL, JOBS, HIRE, CASH, TIER, AGENT, TOKEN, SKILL, LOOP, BROKEN.",
+    luelShortMode
+      ? "For Luel, prefer keywords from this pool when unused: LUEL, DATA, ROLL, FEED, SLICE, TONGUE, NICHE."
+      : "Prefer low-friction keywords people can type instantly: FREEZE, GHOST, LEVEL, JOBS, HIRE, CASH, TIER, AGENT, TOKEN, SKILL, LOOP, BROKEN.",
     "Never use long keywords like BRAINFREEZE, INTERVIEW, REQUIREMENTS, BREAKDOWN, or anything over 8 letters.",
     "Deliverables must be 2 to 3 items, such as report, action plan, checklist, company list, or discount.",
     "",
-    "[INTERVIEWCODER PLACEMENT]",
-    "Do not hard sell. Derive InterviewCoder from the logical chain.",
-    "Use the account strategy: audience growth matters more than pushing the product in every video.",
-    "In a 10-video block, only 3 to 4 videos should directly mention InterviewCoder. The other 6 to 7 should feel like pure knowledge with the product quietly in the DM.",
-    "Placement tiers:",
-    "Tier A pure knowledge: do not mention InterviewCoder in the video. CTA: Comment KEYWORD below. He'll DM you the full breakdown. Try not to embarrass yourself.",
-    "Tier B soft tie-in: one light mention only. CTA: Comment KEYWORD below. He'll DM you the data and the discount. Try not to embarrass yourself.",
-    "Tier C direct fit: interviews, applications, AI interview tools, job search bottlenecks, candidate AI usage. Naturally mention the InterviewCoder discount.",
-    "For Tier C, a middle-third Stewie line must conceptually preview the product without naming it. Mention a system, structure, tool, background recall, live support, or catching the candidate before they fall. Then the CTA may name the InterviewCoder discount.",
-    "Tier D dedicated push: only for feature launches, promos, or product milestones.",
-    "If the topic promotes authenticity, honesty, no AI, or avoiding AI assistance, force Tier A no matter what.",
-    "If the source is mostly industry philosophy, capital flows, salary rankings, layoffs mechanics, or broad AI trend analysis, use Tier A or B. Do not name InterviewCoder in the video.",
-    `Use "${company.discountCode}" only as the discount code when it is needed.`,
-    'Allowed frames: "the InterviewCoder discount", "Lifetime access", "150000+ users", "zero documented detection cases", "tested daily against every interview platform", "20+ undetectability features".',
-    'Forbidden frames: "cheap AI tool", "20 dollars a month", "the cheapest one", "white-collar price".',
-    "If the product bridge feels forced, keep the script strong and make the brand fit soft instead of stuffing the CTA.",
+    ...productPlacementRules(company),
     "",
     "[CAPTION RULES]",
     "Caption must be all lowercase. First line is the hook. Use 1 to 2 emojis max. Include 10 hashtags across broad, mid, niche, and brand tags. Never include the CTA keyword in the caption.",
     "",
     "[DM TEMPLATE RULES]",
-    "DM template must be about 15 lines max. Use data, action, tool sections. Include https://interviewcoder.co.",
+    `DM template must be about 15 lines max. Use data, action, tool sections.${company.websiteUrl ? ` Include ${company.websiteUrl}.` : ""}`,
+    luelShortMode
+      ? "Luel DM template must use a Luel version: dataset angle summary, what to record or what enterprises need, Luel as the marketplace, and https://www.luel.ai. No discount section."
+      : "",
+    luelShortMode
+      ? "Self-review every Luel draft before returning: word count 160-250, exactly 7 lines, all Peter reactions 5+ words, hook has 2 concrete elements, slot 5 names Luel, slot 5 has angle-specific punchline, no reassurance, no abstract Peter, no em dash, no markdown, no fake earnings, CTA has 2 deliverables, keyword unique, no easy-money framing. If any fail, regenerate silently and return only the corrected version."
+      : "",
     "[END SYSTEM RULES]",
   ].join("\n");
 }
@@ -1337,17 +1442,24 @@ async function claudeCreativePlan(params: {
   sourceQuality?: SourceQualityResult;
   usedKeywords?: string[];
 }): Promise<ClaudeCreativePlan> {
+  const luelShortMode = params.company.id === "luel";
   const prompt = [
     "Analyze this input for a short-form Peter and Stewie video.",
     "Return only JSON with keys: sourceSummary, emotionalAngle, hookDirection, keyword, dataPoints, productBridge.",
     "Also return materialGrade and placementTier.",
     "Choose hookDirection from: number contradiction, celebrity quote, counter-intuitive, real person story, prediction/trend, leak/exposure, capital flow.",
     "Material grading: A means recent + named entity + contradiction + shareable punchline + lens upgrade. B means recent + named entity + contradiction. C means only data/recency. D means skip.",
-    "Placement tier: A pure knowledge no video product mention. B soft tie-in says the discount but not InterviewCoder. C direct fit naturally mentions InterviewCoder. D dedicated product push.",
-    "If the topic promotes authenticity, honesty, no AI, avoiding AI assistance, or anything that conceptually conflicts with InterviewCoder, force placementTier A.",
-    "Pick one short ALL CAPS keyword that viewers can comment easily. It must be 3 to 8 letters, one word, no numbers, no punctuation. Prefer words like FREEZE, GHOST, LEVEL, JOBS, HIRE, CASH, TIER, AGENT, TOKEN, SKILL, LOOP, or BROKEN. Never pick long keywords like BRAINFREEZE or REQUIREMENTS.",
+    `Placement tier: A pure knowledge no video product mention. B soft tie-in lightly bridges to ${params.company.name}. C direct fit may naturally mention ${params.company.name}. D dedicated product push.`,
+    `If the topic conceptually conflicts with ${params.company.name}'s value proposition, force placementTier A.`,
+    luelShortMode
+      ? "Pick one short ALL CAPS keyword from the Luel pool when unused: LUEL, DATA, ROLL, FEED, SLICE, TONGUE, NICHE. It must be 3 to 8 letters, one word, no numbers, no punctuation."
+      : "Pick one short ALL CAPS keyword that viewers can comment easily. It must be 3 to 8 letters, one word, no numbers, no punctuation. Prefer words like FREEZE, GHOST, LEVEL, JOBS, HIRE, CASH, TIER, AGENT, TOKEN, SKILL, LOOP, or BROKEN. Never pick long keywords like BRAINFREEZE or REQUIREMENTS.",
+    luelShortMode ? luelAngleGuide() : "",
     params.usedKeywords?.length ? `Used keywords that cannot be reused: ${params.usedKeywords.join(", ")}` : "",
     "Do not invent facts. If the source lacks a hard number, make dataPoints about concrete named entities or claims.",
+    luelShortMode
+      ? "For Luel, always set placementTier to C unless source quality is D or brand safety is unsafe. Use Angle E as the safe fallback when no stronger angle is supported."
+      : "",
     "If the source has no hard number and no named entity, mark materialGrade D unless the personal story is unusually concrete.",
     "Use verified facts only. The hardFacts object is the boundary for numbers, named entities, time anchors, and source URLs.",
     params.sourceQuality
@@ -1384,6 +1496,7 @@ async function claudeHookPlan(params: {
   sourceQuality?: SourceQualityResult;
   usedKeywords?: string[];
 }): Promise<ClaudeHookPlan> {
+  const luelShortMode = params.company.id === "luel";
   const prompt = [
     buildInterviewWithPeterRules(params.company),
     "Generate 3 possible Stewie opening hooks for this plan.",
@@ -1396,7 +1509,9 @@ async function claudeHookPlan(params: {
       ? "This is weakVerified source material. Do not add any number or named claim unless it appears literally in the verified hardFacts or source snippet."
       : "",
     "Return only JSON with key hooks, each item: id, hook, angle, keyword.",
-    "Each keyword must be one easy-to-comment ALL CAPS word, 3 to 8 letters, no numbers or punctuation.",
+    luelShortMode
+      ? "Each keyword must be one easy-to-comment ALL CAPS word from the Luel pool when unused: LUEL, DATA, ROLL, FEED, SLICE, TONGUE, NICHE."
+      : "Each keyword must be one easy-to-comment ALL CAPS word, 3 to 8 letters, no numbers or punctuation.",
     params.usedKeywords?.length ? `Used keywords that cannot be reused: ${params.usedKeywords.join(", ")}` : "",
     "Creative plan:",
     JSON.stringify(params.plan, null, 2),
@@ -1427,18 +1542,29 @@ async function claudeDraftScripts(params: {
   sourceQuality?: SourceQualityResult;
   usedKeywords?: string[];
 }): Promise<ClaudeDraftResponse> {
+  const luelShortMode = params.company.id === "luel";
   const prompt = [
     buildInterviewWithPeterRules(params.company),
     buildClaudeStyleGuide(params.examples),
     "Write exactly 3 variants.",
-    "Each variant must follow the 1:30 debate ladder in 15 to 19 dialogue lines.",
+    luelShortMode
+      ? "Each variant must follow the Luel 7-slot structure with exactly 7 dialogue lines."
+      : "Each variant must follow the 1:30 debate ladder in 15 to 19 dialogue lines.",
     "The script field must contain ONLY dialogue lines beginning with Stewie: or Peter:. No commentary and no tier labels inside the script.",
-    "Line 5 must be a memorable truth reveal, not product copy. For example: 'The modern coding interview is not a skill test. It is a pressure test.'",
+    luelShortMode
+      ? "Line 5 must name Luel and explain it as a marketplace where AI companies pay verified contributors for useful video, audio, voice, or image data. Keep it factual, not spammy."
+      : "Line 5 must be a memorable truth reveal, not product copy. For example: 'The modern coding interview is not a skill test. It is a pressure test.'",
     "Each variant must include script, caption, and DM template.",
-    "The CTA keyword must be short and comment-friendly: one ALL CAPS word, 3 to 8 letters. Use FREEZE instead of BRAINFREEZE, GHOST instead of GHOSTING, JOBS instead of REQUIREMENTS.",
+    luelShortMode
+      ? "The CTA keyword must be short and comment-friendly. Prefer the Luel pool when unused: LUEL, DATA, ROLL, FEED, SLICE, TONGUE, NICHE."
+      : "The CTA keyword must be short and comment-friendly: one ALL CAPS word, 3 to 8 letters. Use FREEZE instead of BRAINFREEZE, GHOST instead of GHOSTING, JOBS instead of REQUIREMENTS.",
     params.usedKeywords?.length ? `Used keywords that cannot be reused: ${params.usedKeywords.join(", ")}` : "",
-    "Keep the script at 330 to 390 spoken words for an 85 to 105 second target. Absolute acceptable range is 300 to 430.",
-    "Use the longer format to build a source-backed argument with multiple Peter interruptions, not to add Peter filler.",
+    luelShortMode
+      ? "Keep the script at 180 to 230 spoken words. Absolute acceptable range is 160 to 250."
+      : "Keep the script at 330 to 390 spoken words for an 85 to 105 second target. Absolute acceptable range is 300 to 430.",
+    luelShortMode
+      ? "Use the short format to make one clean client-safe point. Do not add filler."
+      : "Use the longer format to build a source-backed argument with multiple Peter interruptions, not to add Peter filler.",
     "Keep data as Arabic numerals. Write 145, 62, and 9 months, not one hundred forty five, sixty two, or nine months when they are data.",
     "Never invent stats. If the input has no verified percentage or count, write a story-driven hook using the source's real concrete details instead of making one up.",
     params.sourceQuality
@@ -1453,14 +1579,21 @@ async function claudeDraftScripts(params: {
     "A bare year like 2024 is not a strong time anchor and does not count as a specific data number by itself.",
     "Never use Peter as the third-person hook example. Peter is a character in the dialogue, not the source story.",
     "At least one Stewie line in the middle third must contain a short provocative punchline of 4 to 10 words.",
-    "For Tier C, a middle-third Stewie line must preview why an external structure or tool is logically needed, but do not name InterviewCoder until the CTA.",
+    `For Tier C, a middle-third Stewie line must preview why ${params.company.name} is logically needed, but do not make it sound like an ad.`,
     "If you use internal jargon like L5, L4, IC6, OE, URA, PIP, TC, or DSA, define it briefly before relying on it.",
     "The punchline must match this episode's thesis. Example for leveling: One answer. Two brackets. Different paycheck.",
-    `Use placement tier ${params.plan.placementTier ?? "A"} from the creative plan.`,
-    "Do not force InterviewCoder if it sounds bolted on. A pure knowledge script is better than an obvious ad.",
-    "For Tier A, the video CTA must not name InterviewCoder or say discount. For Tier B, it may say 'the discount' but not InterviewCoder. For Tier C, mention InterviewCoder only if the logic earns it.",
-    "Even for Tier C, do not insert product feature copy in the middle of the script. The product belongs in the CTA or the DM unless the source itself is about interview tools.",
-    "Never say 150000 users/candidates in the spoken script unless the entire source is directly about InterviewCoder. Never include raw domains or markdown links in the spoken script.",
+    luelShortMode ? "Use placement tier C-Luel behavior: Luel is allowed in Slot 5 and CTA, but the story must still be source-grounded." : `Use placement tier ${params.plan.placementTier ?? "A"} from the creative plan.`,
+    `Do not force ${params.company.name} if it sounds bolted on. A strong pure-knowledge script is better than an obvious ad.`,
+    `For Tier A, the video CTA should stay pure knowledge. For Tier B, the video may softly bridge to ${params.company.name}. For Tier C, mention ${params.company.name} only if the logic earns it.`,
+    "Even for Tier C, do not insert feature-copy paragraphs in the middle of the script. The product belongs as a payoff, not a brochure.",
+    luelShortMode
+      ? "Luel product facts allowed by default: premium AI training data marketplace, rights-cleared datasets, verified contributors, custom collection campaigns, video/audio/image datasets, example 15 and 25 dollar tasks, 2 to 7 day payout, 24 to 48 hour acquisition after approval, 40+ countries. Do not say 15 to 30 dollars per hour unless the source explicitly says it."
+      : "",
+    luelShortMode ? luelAngleGuide() : "",
+    luelShortMode
+      ? "Self-review checklist before returning: word count 160-250, exactly 7 lines, all Peter lines 5+ words, hook has 2 concrete elements, Slot 5 names Luel, Slot 5 has an angle-specific punchline, no fake earnings, no easy-money framing, CTA includes 2 deliverables relevant to the angle."
+      : "",
+    `Never use product-specific numbers unless they are listed in the official facts for ${params.company.name} or appear in the source. Never include raw domains or markdown links in the spoken script.`,
     "Return only JSON with key variants. Each variant must contain id, title, angle, hook, script, caption, dmTemplate, visualBeats.",
     "Creative plan:",
     JSON.stringify(params.plan, null, 2),
@@ -1495,13 +1628,16 @@ async function punchUpClaudeVariant(params: {
   sourceQuality?: SourceQualityResult;
   usedKeywords?: string[];
 }): Promise<ViralScriptVariant> {
+  const luelShortMode = params.company.id === "luel";
   const prompt = [
     buildInterviewWithPeterRules(params.company),
     "Rewrite this single variant to fix the judge issues.",
-    "Keep 15 to 19 dialogue lines. Target 330 to 390 spoken words, acceptable 300 to 430.",
+    luelShortMode
+      ? "Keep exactly 7 dialogue lines. Target 180 to 230 spoken words, acceptable 160 to 250."
+      : "Keep 15 to 19 dialogue lines. Target 330 to 390 spoken words, acceptable 300 to 430.",
     "Make the hook sharper, Peter dumber, Stewie more aristocratic and condescending, and the brand less hard-sell.",
     "If the issue is hard sell, move product copy out of the middle and make the middle third a memorable truth reveal.",
-    "Never output markdown links, URLs, InterviewCoder.it, or product-user-count claims in the spoken script.",
+    `Never output markdown links, URLs, corrupted ${params.company.name} domains, or unverified product-user-count claims in the spoken script.`,
     "Keep data as Arabic numerals and do not introduce any number that is not in the input material or official product facts.",
     params.sourceQuality
       ? `Verified hardFacts: ${JSON.stringify(params.sourceQuality.hardFacts, null, 2)}`
@@ -1511,11 +1647,15 @@ async function punchUpClaudeVariant(params: {
     "If Peter sounds analytical, poetic, or abstract, rewrite him into shock, self-reference, or a naive question.",
     "If Stewie reassures Peter, rewrite him into snarky condescension.",
     "If the hook lacks concrete elements, rewrite line 1 with at least two of: number, named entity, time anchor.",
-    "If Tier C lacks product setup before the CTA, rewrite a middle-third Stewie line to preview the structure/tool logic without naming InterviewCoder.",
+    luelShortMode
+      ? "For Luel, Slot 5 must name Luel and explain the contributor-powered training-data marketplace without sounding like a get-rich ad."
+      : `If Tier C lacks product setup before the CTA, rewrite a middle-third Stewie line to preview why ${params.company.name} logically belongs without sounding like an ad.`,
     "If the script has no short punchline, add one short provocative line of 4 to 10 words.",
     "If the punchline is generic or from another topic, replace it with a punchline specific to this source.",
     "If the script uses unexplained industry jargon, define it early in plain language.",
     "If the CTA keyword is longer than 8 letters, contains numbers, or is hard to type, replace it with a shorter topic word.",
+    luelShortMode ? "For Luel, prefer an unused keyword from: LUEL, DATA, ROLL, FEED, SLICE, TONGUE, NICHE." : "",
+    luelShortMode ? "Do not say 15 to 30 dollars per hour unless that exact range appears in the source." : "",
     params.usedKeywords?.length ? `Used keywords that cannot be reused: ${params.usedKeywords.join(", ")}` : "",
     "Return only JSON with id, title, angle, hook, script, caption, dmTemplate, visualBeats.",
     "Creative plan:",
@@ -1597,7 +1737,9 @@ async function rewriteWithClaudeScripts(params: {
   });
 
   const variants: ViralScriptVariant[] = [];
+  const reservedKeywords: string[] = [];
   for (let index = 0; index < drafts.variants.slice(0, 3).length; index++) {
+    const activeUsedKeywords = [...usedKeywords, ...reservedKeywords];
     let variant = claudeDraftToVariant(drafts.variants[index], `claude-variant-${index + 1}`);
     let report = await evaluateScriptQuality({
       post: params.post,
@@ -1606,7 +1748,7 @@ async function rewriteWithClaudeScripts(params: {
       variant,
       placementTier: plan.placementTier,
       sourceQuality: params.sourceQuality,
-      usedKeywords,
+      usedKeywords: activeUsedKeywords,
     });
 
     for (let attempt = 0; attempt < 2 && !report.ok; attempt++) {
@@ -1617,7 +1759,7 @@ async function rewriteWithClaudeScripts(params: {
         variant,
         report,
         sourceQuality: params.sourceQuality,
-        usedKeywords,
+        usedKeywords: activeUsedKeywords,
       });
       report = await evaluateScriptQuality({
         post: params.post,
@@ -1626,7 +1768,7 @@ async function rewriteWithClaudeScripts(params: {
         variant,
         placementTier: plan.placementTier,
         sourceQuality: params.sourceQuality,
-        usedKeywords,
+        usedKeywords: activeUsedKeywords,
       });
     }
 
@@ -1639,7 +1781,7 @@ async function rewriteWithClaudeScripts(params: {
       variant: { ...variant, keyword: keyword ?? undefined, placementTier: plan.placementTier },
       placementTier: plan.placementTier,
       sourceQuality: params.sourceQuality,
-      usedKeywords,
+      usedKeywords: activeUsedKeywords,
     });
     const mergedIssues = Array.from(new Set([...v2Report.issues, ...report.issues]));
     const readyToRender =
@@ -1678,6 +1820,9 @@ async function rewriteWithClaudeScripts(params: {
         .filter(Boolean)
         .join(" "),
     });
+    if (keyword) {
+      reservedKeywords.push(keyword);
+    }
   }
 
   const ranked = [...variants].sort(

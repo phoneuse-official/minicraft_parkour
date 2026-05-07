@@ -47,6 +47,10 @@ export const KEYWORD_REGISTRY_PATH = path.join(
   /*turbopackIgnore: true*/ GENERATED_HISTORY_DIR,
   "keyword-registry.json",
 );
+export const PRODUCTION_JOBS_PATH = path.join(
+  /*turbopackIgnore: true*/ GENERATED_HISTORY_DIR,
+  "production-jobs.json",
+);
 
 export function displayGeneratedDir(): string {
   const home = process.env.HOME;
@@ -77,6 +81,16 @@ export function getGeneratedRenderPath(
   return path.join(
     /*turbopackIgnore: true*/ GENERATED_RENDERS_DIR,
     `${getCompanyScopedVariantId(companyId, variantId)}.mp4`,
+  );
+}
+
+export function getGeneratedRenderPostTextPath(
+  companyId: CompanyId,
+  variantId: string,
+): string {
+  return path.join(
+    /*turbopackIgnore: true*/ GENERATED_RENDERS_DIR,
+    `${getCompanyScopedVariantId(companyId, variantId)}.txt`,
   );
 }
 

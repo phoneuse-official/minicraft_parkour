@@ -5,7 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { getCompanyConfig } from "@/config/brand";
 import { getBackgroundPublicUrl } from "@/config/backgroundVideos";
-import { selectRandomBackgroundVideo } from "@/lib/backgroundSelection";
+import { selectRandomBackgroundVideo, selectStandardBackgroundVideo } from "@/lib/backgroundSelection";
 import { parseScript, ScriptParseError, normalizeForMatch } from "@/lib/parseScript";
 import { synthesizeSpeechDetailed } from "@/lib/elevenlabs";
 import { transcribeWords } from "@/lib/whisper";
@@ -15,6 +15,11 @@ import { captionCoverageReport, toFrameSegments } from "@/lib/toFrameSegments";
 import { alignCaptionWordsToTimings, detectTtsCaptionWarnings, prepareTtsText } from "@/lib/ttsText";
 import { planSegments } from "@/lib/planner";
 import { resolveBrollForSegment } from "@/lib/broll";
+import {
+  attachBackgroundToStyle,
+  createCreativeProfile,
+} from "@/lib/creativeDiversity";
+import { readRecentCreativeUsage, recordCreativeUsage } from "@/lib/creativeUsageStore";
 import {
   GENERATED_AUDIO_DIR,
   GENERATED_BACKGROUNDS_DIR,
@@ -71,6 +76,75 @@ function isGenericCardUrl(url: string): boolean {
   } catch {
     return true;
   }
+}
+
+function brollDistributionReport(segments: RenderedSegment[]): {
+  totalDurationSec: number;
+  beatStartsSec: number[];
+  firstBeatSec?: number;
+  lastBeatSec?: number;
+  maxGapSeconds: number;
+  frontLoaded: boolean;
+} {
+  let elapsedSec = 0;
+  const windows: Array<{ start: number; end: number }> = [];
+  for (const segment of segments) {
+    if (segment.broll) {
+      windows.push({
+        start: elapsedSec + segment.broll.start,
+        end: elapsedSec + segment.broll.end,
+      });
+    }
+    elapsedSec += segment.durationSec;
+  }
+
+  const sorted = windows.sort((left, right) => left.start - right.start);
+  let cursor = 0;
+  let maxGapSeconds = elapsedSec;
+  if (sorted.length > 0) {
+    maxGapSeconds = Math.max(0, sorted[0].start);
+    for (const window of sorted) {
+      maxGapSeconds = Math.max(maxGapSeconds, Math.max(0, window.start - cursor));
+      cursor = Math.max(cursor, window.end);
+    }
+    maxGapSeconds = Math.max(maxGapSeconds, Math.max(0, elapsedSec - cursor));
+  }
+
+  const firstThirdLimit = elapsedSec / 3;
+  const firstThirdCount = sorted.filter((window) => window.start <= firstThirdLimit).length;
+  return {
+    totalDurationSec: Math.round(elapsedSec * 10) / 10,
+    beatStartsSec: sorted.map((window) => Math.round(window.start * 10) / 10),
+    firstBeatSec: sorted[0] ? Math.round(sorted[0].start * 10) / 10 : undefined,
+    lastBeatSec: sorted[sorted.length - 1]
+      ? Math.round(sorted[sorted.length - 1].start * 10) / 10
+      : undefined,
+    maxGapSeconds: Math.round(maxGapSeconds * 10) / 10,
+    frontLoaded: sorted.length >= 4 && firstThirdCount / sorted.length > 0.6,
+  };
+}
+
+function brollStyleWarnings(params: {
+  distribution: ReturnType<typeof brollDistributionReport>;
+  resolvedCount: number;
+  cardCount: number;
+  generatedCount: number;
+  meaningfulVisualBeats: number;
+}): string[] {
+  const warnings: string[] = [];
+  if (params.distribution.maxGapSeconds > 15) {
+    warnings.push(`max visual gap ${params.distribution.maxGapSeconds}s`);
+  }
+  if (params.distribution.frontLoaded) {
+    warnings.push("visual beats are front-loaded");
+  }
+  if (params.cardCount > Math.max(2, Math.floor(params.resolvedCount * 0.35))) {
+    warnings.push("too many fallback cards");
+  }
+  if (params.meaningfulVisualBeats < 3) {
+    warnings.push("not enough meaningful B-roll");
+  }
+  return warnings.slice(0, 4);
 }
 
 function validateMp3Bytes(bytes: Buffer): boolean {
@@ -218,6 +292,10 @@ export async function POST(req: Request) {
     postText?: string;
     variantId?: unknown;
     enableBroll?: boolean;
+    sourcePlatform?: unknown;
+    accountId?: unknown;
+    creativeMode?: unknown;
+    enableCreativeDiversity?: unknown;
   };
   try {
     body = await req.json();
@@ -239,7 +317,7 @@ export async function POST(req: Request) {
   const company = getCompanyConfig(body.companyId);
   if (!company) {
     return NextResponse.json(
-      { error: "`companyId` must be one of: interviewcoder, cluely." },
+      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
       { status: 400 },
     );
   }
@@ -251,6 +329,11 @@ export async function POST(req: Request) {
     );
   }
   const variantId = body.variantId;
+  const sourcePlatform =
+    typeof body.sourcePlatform === "string" ? body.sourcePlatform : null;
+  const accountId = typeof body.accountId === "string" ? body.accountId : null;
+  const useCreativeDiversity =
+    body.creativeMode === "diverse" || body.enableCreativeDiversity === true;
 
   let parsed: InputSegment[];
   try {
@@ -287,6 +370,21 @@ export async function POST(req: Request) {
       try {
         await ensureGeneratedDirs();
         send("progress", { stage: "planning", progress: 0.05 });
+        const recentCreativeUsage = useCreativeDiversity
+          ? readRecentCreativeUsage({
+              companyId: company.id,
+              limit: 100,
+            })
+          : [];
+        const visualProfile = useCreativeDiversity
+          ? createCreativeProfile({
+              companyId: company.id,
+              variantId,
+              platform: sourcePlatform,
+              accountId,
+              recentUsage: recentCreativeUsage,
+            })
+          : undefined;
 
         const planned = await planSegments(parsed, company);
         const plannedVisualBeats = planned.filter((segment) => segment.brollPlan !== null).length;
@@ -346,6 +444,7 @@ export async function POST(req: Request) {
                 preparedText.captionText,
                 timedWords,
                 preparedText.tokenMap,
+                measuredSec ?? undefined,
               );
               for (const warning of detectTtsCaptionWarnings(alignedWords)) {
                 captionWarnings.push({
@@ -382,6 +481,7 @@ export async function POST(req: Request) {
                       durationSec,
                       company,
                       usedBrollUrls: new Set(usedBrollUrls),
+                      visualStyle: visualProfile,
                     });
                   })();
               if (body.enableBroll !== false && segment.brollPlan && !broll) {
@@ -412,7 +512,15 @@ export async function POST(req: Request) {
 
           for (const item of batchResults) {
             if (item.result !== null && item.result.broll?.url) {
-              usedBrollUrls.add(item.result.broll.url);
+              if (usedBrollUrls.has(item.result.broll.url)) {
+                brollSkipped.push({
+                  lineNumber: item.result.lineNumber,
+                  reason: `Skipped duplicate B-roll asset: ${item.result.broll.title ?? item.result.broll.url}`,
+                });
+                item.result.broll = null;
+              } else {
+                usedBrollUrls.add(item.result.broll.url);
+              }
             }
             rendered[item.index] = item.result;
           }
@@ -438,15 +546,21 @@ export async function POST(req: Request) {
           ...captionWarnings,
           ...frameProps.segments.flatMap((segment) =>
           segment.captionGroups
-            .filter((group) => group.layout.tooDense || group.endFrame - group.startFrame < 18)
+            .filter((group) => (
+              group.layout.tooDense ||
+              group.endFrame - group.startFrame < 18 ||
+              group.endFrame - group.startFrame > 110
+            ))
             .map((group) => ({
               lineNumber: segment.lineNumber,
               warning: group.layout.tooDense
                 ? `Dense caption group: "${group.text}"`
-                : `Short caption display: "${group.text}"`,
+                : group.endFrame - group.startFrame > 110
+                  ? `Long caption hold: "${group.text}"`
+                  : `Short caption display: "${group.text}"`,
             })),
           ),
-          ...(coverage.gapFrames > Math.max(8, Math.round(frameProps.segments.reduce((sum, segment) => sum + segment.durationInFrames, 0) * 0.01))
+          ...(coverage.gapFrames > 0 || coverage.emptyCaptionSegments > 0
             ? [{
                 lineNumber: 0,
                 warning: `Caption coverage low: ${coverage.coveragePercent}% with ${coverage.gapFrames} uncovered frames`,
@@ -456,6 +570,7 @@ export async function POST(req: Request) {
         response.qualityReport!.captionCoverage = coverage;
         const cardBroll = resolvedBroll.filter((segment) => segment.broll?.url.startsWith("card://"));
         const genericCardCount = cardBroll.filter((segment) => isGenericCardUrl(segment.broll!.url)).length;
+        const generatedBrollCount = resolvedBroll.filter((segment) => segment.broll?.source === "generated").length;
         const dataVisualCount = resolvedBroll.filter((segment) => {
           const kind = segment.broll?.url ? cardKindFromUrl(segment.broll.url) : null;
           return kind === "data_card" || /\b(data|salary|jobs?|layoffs?|percent|dollars?|ranking|headcount)\b/i.test(`${segment.broll?.title ?? ""} ${segment.broll?.query ?? ""}`);
@@ -467,7 +582,7 @@ export async function POST(req: Request) {
         ).length;
         const entityVisualCount = resolvedBroll.filter((segment) =>
           segment.broll?.source === "brave" &&
-          /\b(microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|github|linkedin|sam altman|andrew ng|company|logo|news|posting|careers)\b/i.test(
+          /\b(microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|luel|scale ai|hugging face|databricks|github|linkedin|sam altman|andrew ng|company|logo|news|posting|careers|dataset|training data)\b/i.test(
             `${segment.broll.title ?? ""} ${segment.broll.query ?? ""}`,
           ),
         ).length;
@@ -486,6 +601,15 @@ export async function POST(req: Request) {
               genericCardCount * 40,
           ),
         );
+        const brollDistribution = brollDistributionReport(response.segments);
+        const maxVisualGapSeconds = brollDistribution.maxGapSeconds;
+        const styleWarnings = brollStyleWarnings({
+          distribution: brollDistribution,
+          resolvedCount: resolvedBroll.length,
+          cardCount: cardBroll.length,
+          generatedCount: generatedBrollCount,
+          meaningfulVisualBeats,
+        });
         response.qualityReport!.visualBeats = {
           planned: plannedVisualBeats,
           resolved: resolvedBroll.length,
@@ -496,20 +620,57 @@ export async function POST(req: Request) {
           dataVisualCount,
           reactionVisualCount,
           brollQualityScore,
+          brollDistribution,
+          maxVisualGapSeconds,
+          brollStyleWarnings: styleWarnings,
         };
-        response.background = selectRandomBackgroundVideo({
-          companyId: company.id,
-          fps: response.fps,
-          segments: frameProps.segments,
-        });
+        response.background = useCreativeDiversity && visualProfile
+          ? selectRandomBackgroundVideo({
+              companyId: company.id,
+              fps: response.fps,
+              segments: frameProps.segments,
+              profileSlot: visualProfile.profileSlot,
+              recentUsage: recentCreativeUsage,
+            })
+          : selectStandardBackgroundVideo({
+              companyId: company.id,
+              fps: response.fps,
+              segments: frameProps.segments,
+            });
         response.background = await cacheBackgroundVideo(response.background);
+        if (useCreativeDiversity && visualProfile) {
+          response.visualStyle = attachBackgroundToStyle({
+            companyId: company.id,
+            visualStyle: visualProfile,
+            background: response.background,
+            recentUsage: recentCreativeUsage,
+          });
+          response.qualityReport!.creativeDiversity = {
+            profileSlot: response.visualStyle.profileSlot,
+            creativeFingerprint: response.visualStyle.creativeFingerprint,
+            creativeDiversityScore: response.visualStyle.creativeDiversityScore,
+            duplicateRisk: response.visualStyle.duplicateRisk,
+            backgroundId: response.visualStyle.backgroundId,
+            layout: response.visualStyle.captionPreset,
+            characterPreset: response.visualStyle.characterPreset,
+            brollStyle: response.visualStyle.brollStyle,
+          };
+        }
         const renderProps: MainCompositionInputProps = {
           ...frameProps,
           background: response.background,
+          visualStyle: response.visualStyle,
         };
 
         const variantPath = getGeneratedPropsPath(company.id, variantId);
         await writeGeneratedJsonAtomically(variantPath, renderProps);
+        if (useCreativeDiversity) {
+          recordCreativeUsage({
+            companyId: company.id,
+            variantId,
+            visualStyle: renderProps.visualStyle,
+          });
+        }
         await updateHistorySelection({
           companyId: company.id,
           sourceUrl: body.sourceUrl ?? null,

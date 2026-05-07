@@ -181,8 +181,11 @@ function sanitizeVisualType(value: string | undefined): PlannedBroll["visualType
 }
 
 function applyBrollBudget(segments: PlannedSegment[]): PlannedSegment[] {
-  const targetAutoBroll = Math.max(5, Math.min(10, Math.ceil(segments.length / 2.4)));
-  const maxAutoBroll = Math.max(targetAutoBroll, Math.min(12, Math.ceil(segments.length / 2)));
+  const targetAutoBroll = Math.min(
+    segments.length,
+    Math.max(6, Math.min(14, Math.ceil(segments.length / 1.8))),
+  );
+  const maxAutoBroll = Math.min(segments.length, Math.max(targetAutoBroll, 14));
   const manualCount = segments.filter((segment) => segment.manualBroll).length;
   const targetInferredBroll = Math.max(0, targetAutoBroll - manualCount);
   const scored = segments
@@ -263,15 +266,19 @@ export async function planSegments(
     "- If manualHighlightPhrases is non-empty, keep only those exact phrases and do not invent new ones.",
     "- If manualBroll is present, treat B-roll as enabled and focus on the best anchor phrase for timing.",
     "- B-roll should feel like imagination fuel, not a compliance board. Quality5 should be visually alive, but balanced: realistic tech workplace, news/editorial, or adult animated sitcom energy.",
-    "- Across a 90-second script, plan B-roll roughly every 2-3 dialogue lines. A 15-19 line script should usually have 7-9 meaningful B-roll beats.",
+    "- Across a 90-second script, plan B-roll roughly every 1-2 dialogue lines. A 15-19 line script should usually have 8-12 meaningful B-roll beats.",
     "- Spread B-roll across the whole script. Do not put most visuals in the first third. The middle and final third also need visual beats.",
     "- Enable B-roll only for concrete visual anchors: real companies, real people, websites, GitHub repos, stats, salary numbers, headcount deltas, source receipts, playbook steps, or strong Peter reaction beats.",
+    "- Viral proof/tutorial overlay mode: the strongest B-roll often looks like a real screenshot, app screen, website receipt, settings panel, workflow step, source proof, task screen, payout screen, or camera-roll example. The viewer should feel they are seeing the exact thing being explained.",
+    "- For how-to, resource, platform, tool, marketplace, payout, dataset, app, website, or step-by-step lines, prefer screenshot/source_receipt/company_visual/playbook_visual over generated metaphors.",
+    "- For phone/data marketplace stories, show concrete user-side visuals: camera roll grid, upload task, video/audio recording prompt, task marketplace list, payout receipt, consent/license check, or source website receipt.",
+    "- Do not use abstract generated charts unless the line contains sourced numbers or a real numeric comparison.",
     "- Skip B-roll for abstract emotional phrases, vague punchlines, filler, transition words, and weak lines like 'Picture it, 2026' or 'It is 2026'. These must be none.",
     "- brollVisualType must be one of: company_visual, person_visual, data_visual, source_receipt, reaction_meme, playbook_visual, generated, none.",
-    "- Use company_visual when the line names a real company. The search query must include the company plus the concrete context, e.g. 'Microsoft layoffs news', 'NVIDIA new grad salary posting', 'Atlassian AI layoffs'.",
+    "- Use company_visual when the line names a real company. The search query must include the company plus the concrete context, e.g. 'Microsoft layoffs news', 'NVIDIA new grad salary posting', 'Atlassian AI layoffs', 'Luel AI training data marketplace'.",
     "- Use person_visual when the line names a real person. The search query must include the real person and company/topic, e.g. 'Sam Altman OpenAI interview'. If search fails, generated metaphor/caricature energy is acceptable; avoid photorealistic fake portraits.",
     "- Use data_visual for clean numeric contradictions, salary/ranking/headcount/pay deltas, or two-number comparisons. The search query should include the key number and subject.",
-    "- Use source_receipt only when the line points to a real article, post, filing, job posting, GitHub repo, or website. Never use it for generic dialogue or weak sentences.",
+    "- Use source_receipt only when the line points to a real article, post, filing, job posting, GitHub repo, or website with a concrete source-like query. Never use it for generic dialogue or weak sentences.",
     "- Use reaction_meme for Peter shock/confusion/panic/diabolical/money/rejection lines. Use a 2-4 word meme query. If no GIF exists, a cursed/generated reaction visual is acceptable.",
     "- Use playbook_visual for step-by-step mechanisms such as Step 1, Step 2, Step 3, rules, funnels, or process breakdowns.",
     "- Do not use proof_card as a generic fallback. A card with random words is worse than no B-roll.",
@@ -297,6 +304,15 @@ export async function planSegments(
       : "",
     company
       ? `Company B-roll strategy: ${company.brollStrategy.join(" ")}`
+      : "",
+    company?.id === "luel"
+      ? [
+          "Luel-specific B-roll rules:",
+          "- Prefer local/manual Luel assets for lines about Luel, rights-cleared datasets, verified contributors, multimodal data, enterprise procurement, creator uploads, or payouts.",
+          "- Generated Luel visuals must look clean, editorial, and credible. No spammy money graphics, no neon doom, no psychedelic AI blobs, no fake website UI.",
+          "- Best Luel visual anchors: creator recording a dataset, enterprise data buyer reviewing licensed data, multimodal image/audio/video/text tiles, clean license-check mark, data marketplace pipeline.",
+          "- Best Luel overlay direction: phone camera roll, upload task, voice/video recording prompt, payout/Venmo-style receipt, 24-48 hour payout timeline, 15-30 dollars per hour pay range, 40+ countries contributor map, and luel.ai source receipt.",
+        ].join("\n")
       : "",
     "",
     "Characters:",

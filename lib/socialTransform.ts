@@ -46,7 +46,7 @@ export function validateSocialTransformRequest(value: unknown): SocialTransformR
   }
   const company = getCompanyConfig(body.companyId);
   if (!company) {
-    throw new Error("`companyId` must be one of: interviewcoder, cluely.");
+    throw new Error("`companyId` must be one of: interviewcoder, cluely, luel.");
   }
   return {
     companyId: company.id,
@@ -106,7 +106,7 @@ export async function transformSocialPost(
 ): Promise<ViralRewriteResponse> {
   const company = getCompanyConfig(request.companyId);
   if (!company) {
-    throw new Error("`companyId` must be one of: interviewcoder, cluely.");
+    throw new Error("`companyId` must be one of: interviewcoder, cluely, luel.");
   }
 
   const sourceQuality = await gradeSourceQuality(request.post);
@@ -129,7 +129,7 @@ export async function transformSocialPost(
     candidateId: request.candidateId,
   });
 
-  if (decision.kind === "rejected" && !request.allowWeakBridge) {
+  if (decision.kind === "rejected" && !request.allowWeakBridge && !request.force) {
     const rejected: ViralRewriteRejectedResponse = {
       kind: "rejected",
       companyId: company.id,
@@ -145,7 +145,9 @@ export async function transformSocialPost(
   const bridgePlan = decision.plan;
   const bridgeWarning =
     decision.kind === "rejected"
-      ? `Weak bridge accepted for automation fallback: ${decision.plan.judgeReasoning}`
+      ? request.force
+        ? `Manual force accepted: ${decision.plan.judgeReasoning}`
+        : `Weak bridge accepted for automation fallback: ${decision.plan.judgeReasoning}`
       : decision.bridgeWarning;
 
   const accepted = await rewriteLinkedinPostToViralScripts(

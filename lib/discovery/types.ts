@@ -126,12 +126,34 @@ export type RenderedScriptMetadata = {
     dataVisualCount?: number;
     reactionVisualCount?: number;
     brollQualityScore?: number;
+    brollDistribution?: {
+      totalDurationSec: number;
+      beatStartsSec: number[];
+      firstBeatSec?: number;
+      lastBeatSec?: number;
+      maxGapSeconds: number;
+      frontLoaded: boolean;
+    };
+    maxVisualGapSeconds?: number;
+    brollStyleWarnings?: string[];
   };
   captionCoverage?: {
     coveragePercent: number;
     gapFrames: number;
     emptyCaptionSegments: number;
   };
+  publishingQueuedStatus?: "not_applicable" | "requested" | "failed";
+  profileSlot?: number;
+  backgroundId?: string | null;
+  creativeFingerprint?: string;
+  creativeDiversityScore?: number;
+  duplicateRisk?: {
+    level: "low" | "medium" | "high";
+    reasons: string[];
+  };
+  captionPreset?: string;
+  characterPreset?: string;
+  brollStyle?: string;
 };
 
 export type QueueEntry = {
@@ -171,9 +193,10 @@ export type QueueEntryDto = Omit<QueueEntry, "candidate" | "renderedFiles"> & {
     Record<
       CompanyId,
       Array<{
-        variantId: string;
-        renderUrl: string;
-        title?: string;
+	        variantId: string;
+	        renderUrl: string;
+	        postTextUrl?: string;
+	        title?: string;
         caption?: string;
         dmTemplate?: string;
         renderedAt?: string;
@@ -200,12 +223,40 @@ export type QueueEntryDto = Omit<QueueEntry, "candidate" | "renderedFiles"> & {
           planned: number;
           resolved: number;
           fallbackCards: number;
+          meaningfulVisualBeats?: number;
+          genericCardCount?: number;
+          entityVisualCount?: number;
+          dataVisualCount?: number;
+          reactionVisualCount?: number;
+          brollQualityScore?: number;
+          brollDistribution?: {
+            totalDurationSec: number;
+            beatStartsSec: number[];
+            firstBeatSec?: number;
+            lastBeatSec?: number;
+            maxGapSeconds: number;
+            frontLoaded: boolean;
+          };
+          maxVisualGapSeconds?: number;
+          brollStyleWarnings?: string[];
         };
         captionCoverage?: {
           coveragePercent: number;
           gapFrames: number;
           emptyCaptionSegments: number;
         };
+        publishingQueuedStatus?: "not_applicable" | "requested" | "failed";
+        profileSlot?: number;
+        backgroundId?: string | null;
+        creativeFingerprint?: string;
+        creativeDiversityScore?: number;
+        duplicateRisk?: {
+          level: "low" | "medium" | "high";
+          reasons: string[];
+        };
+        captionPreset?: string;
+        characterPreset?: string;
+        brollStyle?: string;
       }>
     >
   >;

@@ -49,6 +49,15 @@ export async function PATCH(req: Request) {
     viralCandidate?: unknown;
     visualBeats?: unknown;
     captionCoverage?: unknown;
+    publishingQueuedStatus?: unknown;
+    profileSlot?: unknown;
+    backgroundId?: unknown;
+    creativeFingerprint?: unknown;
+    creativeDiversityScore?: unknown;
+    duplicateRisk?: unknown;
+    captionPreset?: unknown;
+    characterPreset?: unknown;
+    brollStyle?: unknown;
   };
   try {
     body = (await req.json()) as typeof body;
@@ -62,7 +71,7 @@ export async function PATCH(req: Request) {
   const company = getCompanyConfig(body.companyId);
   if (!company) {
     return NextResponse.json(
-      { error: "`companyId` must be one of: interviewcoder, cluely." },
+      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
       { status: 400 },
     );
   }
@@ -211,6 +220,30 @@ export async function PATCH(req: Request) {
                           typeof (body.visualBeats as { brollQualityScore?: unknown }).brollQualityScore === "number"
                             ? (body.visualBeats as { brollQualityScore: number }).brollQualityScore
                             : undefined,
+                        brollDistribution:
+                          typeof (body.visualBeats as { brollDistribution?: unknown }).brollDistribution === "object" &&
+                          (body.visualBeats as { brollDistribution?: unknown }).brollDistribution !== null
+                            ? (body.visualBeats as {
+                                brollDistribution: {
+                                  totalDurationSec: number;
+                                  beatStartsSec: number[];
+                                  firstBeatSec?: number;
+                                  lastBeatSec?: number;
+                                  maxGapSeconds: number;
+                                  frontLoaded: boolean;
+                                };
+                              }).brollDistribution
+                            : undefined,
+                        maxVisualGapSeconds:
+                          typeof (body.visualBeats as { maxVisualGapSeconds?: unknown }).maxVisualGapSeconds === "number"
+                            ? (body.visualBeats as { maxVisualGapSeconds: number }).maxVisualGapSeconds
+                            : undefined,
+                        brollStyleWarnings:
+                          Array.isArray((body.visualBeats as { brollStyleWarnings?: unknown }).brollStyleWarnings)
+                            ? (body.visualBeats as { brollStyleWarnings: unknown[] }).brollStyleWarnings.filter(
+                                (item): item is string => typeof item === "string",
+                              )
+                            : undefined,
                       }
                     : undefined,
                 captionCoverage:
@@ -225,6 +258,49 @@ export async function PATCH(req: Request) {
                         emptyCaptionSegments: (body.captionCoverage as { emptyCaptionSegments: number }).emptyCaptionSegments,
                       }
                     : undefined,
+                publishingQueuedStatus:
+                  body.publishingQueuedStatus === "requested" ||
+                  body.publishingQueuedStatus === "failed" ||
+                  body.publishingQueuedStatus === "not_applicable"
+                    ? body.publishingQueuedStatus
+                    : undefined,
+                profileSlot:
+                  typeof body.profileSlot === "number" && Number.isFinite(body.profileSlot)
+                    ? body.profileSlot
+                    : undefined,
+                backgroundId:
+                  typeof body.backgroundId === "string" || body.backgroundId === null
+                    ? body.backgroundId
+                    : undefined,
+                creativeFingerprint:
+                  typeof body.creativeFingerprint === "string"
+                    ? body.creativeFingerprint
+                    : undefined,
+                creativeDiversityScore:
+                  typeof body.creativeDiversityScore === "number" && Number.isFinite(body.creativeDiversityScore)
+                    ? body.creativeDiversityScore
+                    : undefined,
+                duplicateRisk:
+                  typeof body.duplicateRisk === "object" &&
+                  body.duplicateRisk !== null &&
+                  ((body.duplicateRisk as { level?: unknown }).level === "low" ||
+                    (body.duplicateRisk as { level?: unknown }).level === "medium" ||
+                    (body.duplicateRisk as { level?: unknown }).level === "high")
+                    ? {
+                        level: (body.duplicateRisk as { level: "low" | "medium" | "high" }).level,
+                        reasons: Array.isArray((body.duplicateRisk as { reasons?: unknown }).reasons)
+                          ? (body.duplicateRisk as { reasons: unknown[] }).reasons.filter(
+                              (reason): reason is string => typeof reason === "string",
+                            )
+                          : [],
+                      }
+                    : undefined,
+                captionPreset:
+                  typeof body.captionPreset === "string" ? body.captionPreset : undefined,
+                characterPreset:
+                  typeof body.characterPreset === "string" ? body.characterPreset : undefined,
+                brollStyle:
+                  typeof body.brollStyle === "string" ? body.brollStyle : undefined,
               }
             : undefined,
       });
