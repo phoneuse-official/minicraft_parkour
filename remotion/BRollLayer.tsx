@@ -61,6 +61,9 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
   if (frame < broll.startFrame || frame >= broll.endFrame) {
     return null;
   }
+  if (broll.url.startsWith("card://")) {
+    return null;
+  }
 
   const localFrame = frame - broll.startFrame;
   const enter = spring({

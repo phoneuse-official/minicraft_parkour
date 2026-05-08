@@ -29,6 +29,7 @@ type LoadState =
   | { kind: "error"; message: string };
 
 type AutoProduceMode = "fast" | "quality";
+type ConsoleView = "sources" | "scripts" | "output" | "daily" | "library" | "settings";
 
 type RenderWarning = {
   code: string;
@@ -604,6 +605,8 @@ export default function DiscoveryPage() {
   const [outputDir, setOutputDir] = useState<string>("~/Movies/InterviewPeterTool");
   const [dailyJob, setDailyJob] = useState<DailyProductionJob | null>(null);
   const [dailyJobBusy, setDailyJobBusy] = useState(false);
+  const [systemStarted, setSystemStarted] = useState(false);
+  const [activeConsoleView, setActiveConsoleView] = useState<ConsoleView>("sources");
 
   const activeCompany = COMPANY_CONFIGS[companyId];
 
@@ -763,6 +766,7 @@ export default function DiscoveryPage() {
       setSelectedOutputVideo(null);
       setBridgeWarning(null);
       setCards([]);
+      setActiveConsoleView("scripts");
       setState({ kind: "loading", message: "Planning bridge and scripts" });
       try {
         const res = await fetch("/api/social/transform", {
@@ -971,6 +975,7 @@ export default function DiscoveryPage() {
             outputSource: "manual render",
           };
           setSelectedOutputVideo(localOutput);
+          setActiveConsoleView("output");
 
           let metadataWarning: string | null = null;
           try {
@@ -1111,6 +1116,7 @@ export default function DiscoveryPage() {
     setAutoProduceProgress([]);
     setSelectedOutputVideo(null);
     setScanSummary("");
+    setActiveConsoleView("output");
 
     try {
       const res = await fetch("/api/discovery/auto-produce", {
@@ -1177,6 +1183,7 @@ export default function DiscoveryPage() {
 
   const startDaily100 = useCallback(async () => {
     setDailyJobBusy(true);
+    setActiveConsoleView("daily");
     try {
       const res = await fetch("/api/production/daily100", {
         method: "POST",
@@ -1302,26 +1309,92 @@ export default function DiscoveryPage() {
     }
     return [...counts.entries()].sort((left, right) => right[1] - left[1])[0] ?? null;
   })();
+  const consoleViews: Array<{ id: ConsoleView; label: string; value: string | number }> = [
+    { id: "sources", label: "Sources", value: filteredCount },
+    { id: "scripts", label: "Scripts", value: cards.length },
+    { id: "output", label: "Output", value: activeOutputVideo ? 1 : latestRunRendered },
+    {
+      id: "daily",
+      label: "Daily100",
+      value: dailyJob ? `${dailyJob.producedCount}/${dailyJob.targetVideos}` : "idle",
+    },
+    { id: "library", label: "Library", value: recentRenderedVideos.length },
+    { id: "settings", label: "Settings", value: autoProduceMode === "quality" ? "Q5" : "F5" },
+  ];
 
   return (
-    <main className="h-screen overflow-hidden bg-[#050706] text-zinc-100">
-      <div className="pointer-events-none fixed inset-0 bg-[linear-gradient(rgba(16,185,129,0.04)_1px,transparent_1px)] bg-[length:100%_4px]" />
+    <main className="soft-console h-screen overflow-hidden bg-[#fbfaf6] text-neutral-950">
+      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_50%_8%,rgba(13,148,136,0.10),transparent_34%),linear-gradient(rgba(15,23,42,0.045)_1px,transparent_1px)] bg-[length:100%_100%,100%_6px]" />
+      <style jsx global>{`
+        .soft-console [data-soft-panel] [class~="bg-zinc-950/70"],
+        .soft-console [data-soft-panel] [class~="bg-zinc-950/50"],
+        .soft-console [data-soft-panel] [class~="bg-black/50"],
+        .soft-console [data-soft-panel] [class~="bg-black/40"],
+        .soft-console [data-soft-panel] [class~="bg-zinc-900"],
+        .soft-console [data-soft-panel] [class~="bg-emerald-400/5"],
+        .soft-console [data-soft-panel] [class~="bg-cyan-400/5"] {
+          background-color: rgba(255, 255, 255, 0.78) !important;
+        }
+        .soft-console [data-soft-panel] textarea[class~="bg-black"] {
+          background-color: #ffffff !important;
+          color: #171717 !important;
+        }
+        .soft-console [data-soft-panel] [class~="border-zinc-800"],
+        .soft-console [data-soft-panel] [class~="border-zinc-900"],
+        .soft-console [data-soft-panel] [class~="border-emerald-500/20"] {
+          border-color: rgba(23, 23, 23, 0.12) !important;
+        }
+        .soft-console [data-soft-panel] [class~="text-zinc-100"],
+        .soft-console [data-soft-panel] [class~="text-zinc-200"],
+        .soft-console [data-soft-panel] [class~="text-zinc-300"] {
+          color: #171717 !important;
+        }
+        .soft-console [data-soft-panel] [class~="text-zinc-400"],
+        .soft-console [data-soft-panel] [class~="text-zinc-500"],
+        .soft-console [data-soft-panel] [class~="text-zinc-600"] {
+          color: #737373 !important;
+        }
+      `}</style>
+      {!systemStarted && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-[#fbfaf6] px-6">
+          <div className="pointer-events-none absolute inset-8 rounded-[2rem] border border-neutral-200" />
+          <div className="pointer-events-none absolute left-1/2 top-1/2 h-px w-[min(72vw,720px)] -translate-x-1/2 bg-neutral-200" />
+          <div className="pointer-events-none absolute left-1/2 top-1/2 h-[min(62vh,520px)] w-px -translate-y-1/2 bg-neutral-200" />
+          <div className="relative max-w-2xl text-center">
+            <p className="font-mono text-xs uppercase tracking-[0.32em] text-neutral-400">
+              Production console
+            </p>
+            <h1 className="mt-5 text-5xl font-semibold tracking-[-0.04em] text-neutral-950 md:text-7xl">
+              {activeCompany.name}
+            </h1>
+            <p className="mx-auto mt-5 max-w-xl text-sm leading-6 text-neutral-500 md:text-base">
+              A clean workspace for sourcing, scripting, rendering, and reviewing short-form videos.
+            </p>
+            <button
+              onClick={() => setSystemStarted(true)}
+              className="mt-10 rounded-full border border-neutral-950 bg-neutral-950 px-8 py-3 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-neutral-800"
+            >
+              Start system
+            </button>
+          </div>
+        </div>
+      )}
       <div className="relative flex h-screen min-h-0 flex-col">
-        <header className="shrink-0 border-b border-emerald-500/20 bg-black/70 px-5 py-3 shadow-[0_0_40px_rgba(16,185,129,0.08)]">
+        <header className="shrink-0 border-b border-neutral-200 bg-[#fbfaf6]/90 px-5 py-3 shadow-[0_14px_40px_rgba(15,23,42,0.04)] backdrop-blur">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="min-w-0">
               <div className="flex items-center gap-3">
-                <span className="rounded border border-emerald-400/40 bg-emerald-400/10 px-2 py-1 font-mono text-xs font-bold uppercase tracking-[0.28em] text-emerald-300">
-                  STEWIE.SYS
+                <span className="rounded-full border border-neutral-300 bg-white px-3 py-1 font-mono text-xs font-bold uppercase tracking-[0.24em] text-neutral-800">
+                  Creator OS
                 </span>
-                <span className="font-mono text-xs uppercase tracking-[0.2em] text-zinc-500">
-                  Discovery Console
+                <span className="font-mono text-xs uppercase tracking-[0.2em] text-neutral-400">
+                  Minimal console
                 </span>
               </div>
-              <h1 className="mt-2 truncate text-2xl font-black tracking-tight text-zinc-50">
+              <h1 className="mt-2 truncate text-2xl font-semibold tracking-[-0.03em] text-neutral-950">
                 {activeCompany.name} video production
               </h1>
-              <p className="mt-1 truncate font-mono text-xs text-zinc-500">
+              <p className="mt-1 truncate font-mono text-xs text-neutral-500">
                 Saved in {outputDir}/renders
               </p>
             </div>
@@ -1333,15 +1406,15 @@ export default function DiscoveryPage() {
                     ? "border-red-400/50 text-red-300"
                     : state.kind === "loading"
                       ? "border-yellow-400/50 text-yellow-300"
-                      : "border-emerald-400/50 text-emerald-300"
+                    : "border-teal-500/50 text-teal-700"
                 }`}
               >
                 API {state.kind}
               </span>
-              <span className="rounded-full border border-zinc-800 px-3 py-1 font-mono text-[11px] uppercase tracking-[0.16em] text-zinc-400">
+              <span className="rounded-full border border-neutral-200 bg-white px-3 py-1 font-mono text-[11px] uppercase tracking-[0.16em] text-neutral-500">
                 Queue {filteredCount}
               </span>
-              <span className="rounded-full border border-zinc-800 px-3 py-1 font-mono text-[11px] uppercase tracking-[0.16em] text-zinc-400">
+              <span className="rounded-full border border-neutral-200 bg-white px-3 py-1 font-mono text-[11px] uppercase tracking-[0.16em] text-neutral-500">
                 Run {latestRunRendered}/{latestRunTarget}
               </span>
               {dailyJob && (
@@ -1374,7 +1447,7 @@ export default function DiscoveryPage() {
               <select
                 value={companyId}
                 onChange={(event) => setCompanyId(event.target.value as CompanyId)}
-                className="h-10 rounded border border-zinc-800 bg-black px-3 font-mono text-xs text-zinc-100 outline-none transition focus:border-emerald-400"
+                className="h-10 rounded-full border border-neutral-200 bg-white px-4 font-mono text-xs text-neutral-900 outline-none transition focus:border-neutral-950"
               >
                 {COMPANY_OPTIONS.map((company) => (
                   <option key={company.id} value={company.id}>
@@ -1385,7 +1458,7 @@ export default function DiscoveryPage() {
               <select
                 value={status}
                 onChange={(event) => setStatus(event.target.value)}
-                className="h-10 rounded border border-zinc-800 bg-black px-3 font-mono text-xs text-zinc-100 outline-none transition focus:border-emerald-400"
+                className="h-10 rounded-full border border-neutral-200 bg-white px-4 font-mono text-xs text-neutral-900 outline-none transition focus:border-neutral-950"
               >
                 {[
                   "new",
@@ -1405,7 +1478,7 @@ export default function DiscoveryPage() {
                 value={autoProduceMode}
                 onChange={(event) => setAutoProduceMode(event.target.value as AutoProduceMode)}
                 disabled={state.kind === "loading"}
-                className="h-10 rounded border border-emerald-400/40 bg-emerald-400/10 px-3 font-mono text-xs font-bold uppercase tracking-[0.12em] text-emerald-200 outline-none transition disabled:opacity-50"
+                className="h-10 rounded-full border border-teal-500/30 bg-teal-50 px-4 font-mono text-xs font-bold uppercase tracking-[0.12em] text-teal-800 outline-none transition disabled:opacity-50"
                 title="Fast5 renders at 30fps with B-roll off. Quality5 allows selected B-roll and more script backups."
               >
                 <option value="fast">Fast5</option>
@@ -1435,27 +1508,27 @@ export default function DiscoveryPage() {
                     );
                 }}
                 disabled={state.kind === "loading"}
-                className="h-10 rounded bg-emerald-400 px-4 font-mono text-xs font-black uppercase tracking-[0.14em] text-black transition hover:bg-emerald-300 disabled:opacity-50"
+                className="h-10 rounded-full bg-neutral-950 px-5 font-mono text-xs font-black uppercase tracking-[0.14em] text-white transition hover:bg-neutral-800 disabled:opacity-50"
               >
                 Refresh Scan
               </button>
               <button
                 onClick={() => void loadQueue()}
-                className="h-10 rounded border border-zinc-800 px-4 font-mono text-xs font-bold uppercase tracking-[0.14em] text-zinc-300 transition hover:border-zinc-600 hover:bg-zinc-950"
+                className="h-10 rounded-full border border-neutral-200 bg-white px-4 font-mono text-xs font-bold uppercase tracking-[0.14em] text-neutral-700 transition hover:border-neutral-400"
               >
                 Reload
               </button>
               <button
                 onClick={() => void runAutoProduceBatch()}
                 disabled={state.kind === "loading"}
-                className="h-10 rounded border border-emerald-400 px-4 font-mono text-xs font-black uppercase tracking-[0.14em] text-emerald-300 transition hover:bg-emerald-400/10 disabled:opacity-50"
+                className="h-10 rounded-full border border-teal-500 px-4 font-mono text-xs font-black uppercase tracking-[0.14em] text-teal-700 transition hover:bg-teal-50 disabled:opacity-50"
               >
                 {autoProduceMode === "quality" ? "Quality5" : "Fast5"}
               </button>
               <button
                 onClick={() => void startDaily100()}
                 disabled={dailyJobBusy || dailyJobRunning}
-                className="h-10 rounded border border-cyan-400 px-4 font-mono text-xs font-black uppercase tracking-[0.14em] text-cyan-300 transition hover:bg-cyan-400/10 disabled:opacity-50"
+                className="h-10 rounded-full border border-sky-500 px-4 font-mono text-xs font-black uppercase tracking-[0.14em] text-sky-700 transition hover:bg-sky-50 disabled:opacity-50"
                 title="Production100: Quality B-roll and ready checks with fast draft rendering until 100 videos are produced."
               >
                 Daily100
@@ -1489,7 +1562,7 @@ export default function DiscoveryPage() {
               )}
               <Link
                 href="/"
-                className="h-10 rounded border border-zinc-800 px-4 py-3 font-mono text-xs font-bold uppercase tracking-[0.14em] text-zinc-300 transition hover:border-zinc-600 hover:bg-zinc-950"
+                className="h-10 rounded-full border border-neutral-200 bg-white px-4 py-3 font-mono text-xs font-bold uppercase tracking-[0.14em] text-neutral-700 transition hover:border-neutral-400"
               >
                 Manual
               </Link>
@@ -1500,7 +1573,7 @@ export default function DiscoveryPage() {
               {state.message}
             </div>
           )}
-          {dailyJob && (
+          {dailyJob && activeConsoleView !== "daily" && (
             <div className="mt-3 rounded border border-cyan-400/30 bg-cyan-400/5 p-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
@@ -1604,8 +1677,11 @@ export default function DiscoveryPage() {
           )}
         </header>
 
-        <section className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-auto p-3 xl:grid-cols-[minmax(300px,0.85fr)_minmax(420px,1.15fr)_minmax(340px,0.9fr)] xl:overflow-hidden">
-          <aside className="flex min-h-[520px] min-w-0 flex-col overflow-hidden rounded-xl border border-emerald-500/20 bg-black/65 xl:min-h-0">
+        <section className="min-h-0 flex-1 overflow-hidden px-4 py-4">
+          <aside
+            data-soft-panel
+            className={`${activeConsoleView === "sources" ? "flex" : "hidden"} h-full w-full min-w-0 flex-col overflow-hidden rounded-[1.5rem] border border-neutral-200 bg-white/80 shadow-[0_20px_80px_rgba(15,23,42,0.06)]`}
+          >
             <div className="border-b border-emerald-500/20 p-4">
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -1622,7 +1698,7 @@ export default function DiscoveryPage() {
               </div>
             </div>
             <div className="min-h-0 flex-1 overflow-auto p-3">
-              <div className="space-y-3">
+              <div className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">
                 {queue.map((entry) => {
                   const score = Math.round(entry.scores.compositeScore[companyId] ?? 0);
                   const selected = selectedEntry?.candidate.id === entry.candidate.id;
@@ -1741,7 +1817,10 @@ export default function DiscoveryPage() {
             </div>
           </aside>
 
-          <section className="flex min-h-[520px] min-w-0 flex-col overflow-hidden rounded-xl border border-emerald-500/20 bg-black/65 xl:min-h-0">
+          <section
+            data-soft-panel
+            className={`${activeConsoleView === "scripts" ? "flex" : "hidden"} h-full w-full min-w-0 flex-col overflow-hidden rounded-[1.5rem] border border-neutral-200 bg-white/80 shadow-[0_20px_80px_rgba(15,23,42,0.06)]`}
+          >
             <div className="border-b border-emerald-500/20 p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -1789,7 +1868,7 @@ export default function DiscoveryPage() {
                   </p>
                 </div>
               ) : (
-                <div className="space-y-4">
+                <div className="grid gap-4 xl:grid-cols-2">
                   {cards.map((card, index) => {
                     const previewLabel =
                       card.preview.kind === "loading"
@@ -1985,7 +2064,10 @@ export default function DiscoveryPage() {
             </div>
           </section>
 
-          <aside className="flex min-h-[520px] min-w-0 flex-col overflow-hidden rounded-xl border border-emerald-500/20 bg-black/65 xl:min-h-0">
+          <aside
+            data-soft-panel
+            className={`${activeConsoleView === "output" ? "flex" : "hidden"} h-full w-full min-w-0 flex-col overflow-hidden rounded-[1.5rem] border border-neutral-200 bg-white/80 shadow-[0_20px_80px_rgba(15,23,42,0.06)]`}
+          >
             <div className="border-b border-emerald-500/20 p-4">
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -2008,7 +2090,7 @@ export default function DiscoveryPage() {
                 )}
               </div>
             </div>
-            <div className="min-h-0 flex-1 overflow-auto p-4">
+            <div className="grid min-h-0 flex-1 content-start gap-4 overflow-auto p-4 lg:grid-cols-[320px_minmax(0,1fr)_minmax(360px,0.85fr)]">
               <div className="mx-auto max-w-[270px] overflow-hidden rounded-[2rem] border border-zinc-800 bg-zinc-950 p-2 shadow-[0_0_42px_rgba(16,185,129,0.12)]">
                 <div className="aspect-[9/16] overflow-hidden rounded-[1.5rem] border border-zinc-900 bg-black">
                   {activeOutputVideo ? (
@@ -2041,7 +2123,7 @@ export default function DiscoveryPage() {
               </div>
 
               {activeOutputVideo && (
-                <div className="mt-4 space-y-3">
+                <div className="space-y-3">
                   <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-3">
                     <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-zinc-500">
                       Active file · {activeOutputVideo.outputSource}
@@ -2217,7 +2299,7 @@ export default function DiscoveryPage() {
                 </div>
               )}
 
-              <div className="mt-4 grid gap-3">
+              <div className="grid gap-3">
                 <section className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-3">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <p className="font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-zinc-500">
@@ -2261,7 +2343,7 @@ export default function DiscoveryPage() {
               </div>
 
               {autoProduceSummary && (
-                <section className="mt-4 rounded-lg border border-emerald-500/20 bg-emerald-400/5 p-3">
+                <section className="rounded-lg border border-emerald-500/20 bg-emerald-400/5 p-3 lg:col-span-2">
                   <p className="font-mono text-[11px] font-black uppercase tracking-[0.22em] text-emerald-300">
                     Latest Auto Produce
                   </p>
@@ -2437,7 +2519,7 @@ export default function DiscoveryPage() {
               )}
 
               {autoProduceProgress.length > 0 && (
-                <section className="mt-4 rounded-lg border border-zinc-800 bg-zinc-950/70 p-3">
+                <section className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-3 lg:col-span-3">
                   <p className="font-mono text-[11px] font-black uppercase tracking-[0.22em] text-zinc-500">
                     Progress Events
                   </p>
@@ -2466,18 +2548,271 @@ export default function DiscoveryPage() {
               )}
             </div>
           </aside>
+
+          <section
+            data-soft-panel
+            className={`${activeConsoleView === "daily" ? "flex" : "hidden"} h-full w-full min-w-0 flex-col overflow-hidden rounded-[1.5rem] border border-neutral-200 bg-white/80 shadow-[0_20px_80px_rgba(15,23,42,0.06)]`}
+          >
+            <div className="border-b border-neutral-200 p-6">
+              <p className="font-mono text-xs font-black uppercase tracking-[0.24em] text-sky-700">
+                Daily100
+              </p>
+              <h2 className="mt-3 text-3xl font-semibold tracking-[-0.04em] text-neutral-950">
+                Continuous production status
+              </h2>
+              <p className="mt-2 text-sm text-neutral-500">
+                Workers keep preparing scripts, assets, renders, uploads, and publishing queue entries in the background.
+              </p>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto p-6">
+              {dailyJob ? (
+                <div className="grid gap-4 lg:grid-cols-[1fr_0.8fr]">
+                  <div className="rounded-3xl border border-neutral-200 bg-white p-5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full border border-sky-200 bg-sky-50 px-3 py-1 font-mono text-xs font-bold uppercase tracking-[0.16em] text-sky-700">
+                        {dailyJob.status}
+                      </span>
+                      {dailyJob.bottleneckStage && (
+                        <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 font-mono text-xs uppercase tracking-[0.16em] text-amber-700">
+                          bottleneck {dailyJob.bottleneckStage}
+                        </span>
+                      )}
+                      {dailyJob.renderPaused && (
+                        <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 font-mono text-xs uppercase tracking-[0.16em] text-amber-700">
+                          render paused
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-6 flex items-end justify-between gap-4">
+                      <div>
+                        <p className="font-mono text-xs uppercase tracking-[0.18em] text-neutral-400">
+                          Produced
+                        </p>
+                        <p className="mt-2 text-5xl font-semibold tracking-[-0.06em] text-neutral-950">
+                          {dailyJob.producedCount}
+                          <span className="text-2xl text-neutral-400">/{dailyJob.targetVideos}</span>
+                        </p>
+                      </div>
+                      <p className="font-mono text-sm text-neutral-500">{dailyJobPercent}%</p>
+                    </div>
+                    <div className="mt-5 h-2 overflow-hidden rounded-full bg-neutral-100">
+                      <div className="h-full rounded-full bg-sky-500 transition-all" style={{ width: `${dailyJobPercent}%` }} />
+                    </div>
+                    <p className="mt-5 text-sm leading-6 text-neutral-600">
+                      {dailyJob.lastMessage ?? latestDailyEvent?.message ?? "Waiting for worker activity."}
+                    </p>
+                    <div className="mt-5 grid gap-3 sm:grid-cols-4">
+                      {[
+                        ["Ready", dailyJob.readyToPostCount],
+                        ["Viral", dailyJob.viralCandidateCount],
+                        ["ETA", typeof dailyJob.etaMinutes === "number" ? `${dailyJob.etaMinutes}m` : "--"],
+                        ["Avg", typeof dailyJob.averageRenderMinutes === "number" ? `${dailyJob.averageRenderMinutes}m` : "--"],
+                      ].map(([label, value]) => (
+                        <div key={label} className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4">
+                          <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-neutral-400">{label}</p>
+                          <p className="mt-2 text-xl font-semibold text-neutral-950">{value}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="rounded-3xl border border-neutral-200 bg-white p-5">
+                    <p className="font-mono text-xs font-bold uppercase tracking-[0.18em] text-neutral-400">
+                      Queue depths
+                    </p>
+                    <div className="mt-4 space-y-3">
+                      {[
+                        ["source", dailyJob.queueDepths?.source ?? 0],
+                        ["script", dailyJob.queueDepths?.script ?? 0],
+                        ["prepare", dailyJob.queueDepths?.prepare ?? 0],
+                        ["render", dailyJob.queueDepths?.render ?? 0],
+                        ["upload", dailyJob.queueDepths?.upload ?? 0],
+                      ].map(([label, value]) => (
+                        <div key={label} className="flex items-center justify-between rounded-2xl bg-neutral-50 px-4 py-3">
+                          <span className="font-mono text-xs uppercase tracking-[0.16em] text-neutral-500">{label}</span>
+                          <span className="font-mono text-sm font-bold text-neutral-950">{value}</span>
+                        </div>
+                      ))}
+                    </div>
+                    {dailyJob.failureSummary.length > 0 && (
+                      <div className="mt-5 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                        {dailyJob.failureSummary[0].stage} x{dailyJob.failureSummary[0].count}:{" "}
+                        {dailyJob.failureSummary[0].sample}
+                      </div>
+                    )}
+                    <div className="mt-5 flex flex-wrap gap-2">
+                      {dailyJobRunning && (
+                        <>
+                          <button
+                            onClick={() => void setDaily100RenderPaused(!dailyJob?.renderPaused)}
+                            disabled={dailyJobBusy}
+                            className="rounded-full border border-neutral-300 px-4 py-2 text-sm font-semibold text-neutral-800 disabled:opacity-50"
+                          >
+                            {dailyJob.renderPaused ? "Resume render" : "Pause render"}
+                          </button>
+                          <button
+                            onClick={() => void stopDaily100()}
+                            disabled={dailyJobBusy}
+                            className="rounded-full border border-red-300 px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-50"
+                          >
+                            Stop
+                          </button>
+                        </>
+                      )}
+                      {!dailyJobRunning && (
+                        <button
+                          onClick={() => void startDaily100()}
+                          disabled={dailyJobBusy}
+                          className="rounded-full bg-neutral-950 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                        >
+                          Start Daily100
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex min-h-[420px] flex-col items-center justify-center rounded-3xl border border-dashed border-neutral-200 bg-white text-center">
+                  <p className="font-mono text-xs uppercase tracking-[0.24em] text-neutral-400">Daily100 idle</p>
+                  <button
+                    onClick={() => void startDaily100()}
+                    disabled={dailyJobBusy}
+                    className="mt-6 rounded-full bg-neutral-950 px-5 py-3 text-sm font-semibold text-white disabled:opacity-50"
+                  >
+                    Start Daily100
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section
+            data-soft-panel
+            className={`${activeConsoleView === "library" ? "flex" : "hidden"} h-full w-full min-w-0 flex-col overflow-hidden rounded-[1.5rem] border border-neutral-200 bg-white/80 shadow-[0_20px_80px_rgba(15,23,42,0.06)]`}
+          >
+            <div className="border-b border-neutral-200 p-6">
+              <p className="font-mono text-xs font-black uppercase tracking-[0.24em] text-teal-700">
+                Video library
+              </p>
+              <h2 className="mt-3 text-3xl font-semibold tracking-[-0.04em] text-neutral-950">
+                Recent rendered videos
+              </h2>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto p-6">
+              {recentRenderedVideos.length === 0 ? (
+                <div className="flex min-h-[420px] items-center justify-center rounded-3xl border border-dashed border-neutral-200 bg-white text-center text-neutral-500">
+                  No rendered videos in the current queue view.
+                </div>
+              ) : (
+                <div className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">
+                  {recentRenderedVideos.map((item) => (
+                    <article key={item.variantId} className="rounded-3xl border border-neutral-200 bg-white p-4">
+                      <p className="truncate text-sm font-semibold text-neutral-950">
+                        {item.title ?? item.variantId}
+                      </p>
+                      <p className="mt-2 font-mono text-[11px] uppercase tracking-[0.14em] text-neutral-400">
+                        {item.keyword ? `${item.keyword} · ` : ""}
+                        {item.readyToPost ? "ready" : "review"} · {item.driveUploadStatus ?? "local"}
+                      </p>
+                      <div className="mt-4 flex flex-wrap gap-2">
+                        <button
+                          onClick={() => setSelectedOutputVideo({ ...item, outputSource: "video library" })}
+                          className="rounded-full border border-teal-300 px-3 py-2 text-xs font-semibold text-teal-700"
+                        >
+                          Show
+                        </button>
+                        <a
+                          href={item.renderUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="rounded-full bg-neutral-950 px-3 py-2 text-xs font-semibold text-white"
+                        >
+                          Open
+                        </a>
+                        <button
+                          onClick={() => {
+                            void navigator.clipboard.writeText(item.caption ?? "");
+                            setCopyValue(`${item.variantId}-library-caption`);
+                          }}
+                          disabled={!item.caption}
+                          className="rounded-full border border-neutral-200 px-3 py-2 text-xs font-semibold text-neutral-700 disabled:opacity-40"
+                        >
+                          Caption
+                        </button>
+                        <button
+                          onClick={() => {
+                            void navigator.clipboard.writeText(item.dmTemplate ?? "");
+                            setCopyValue(`${item.variantId}-library-dm`);
+                          }}
+                          disabled={!item.dmTemplate}
+                          className="rounded-full border border-neutral-200 px-3 py-2 text-xs font-semibold text-neutral-700 disabled:opacity-40"
+                        >
+                          DM
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section
+            data-soft-panel
+            className={`${activeConsoleView === "settings" ? "flex" : "hidden"} h-full w-full min-w-0 flex-col overflow-hidden rounded-[1.5rem] border border-neutral-200 bg-white/80 shadow-[0_20px_80px_rgba(15,23,42,0.06)]`}
+          >
+            <div className="border-b border-neutral-200 p-6">
+              <p className="font-mono text-xs font-black uppercase tracking-[0.24em] text-neutral-500">
+                Settings
+              </p>
+              <h2 className="mt-3 text-3xl font-semibold tracking-[-0.04em] text-neutral-950">
+                Run configuration
+              </h2>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto p-6">
+              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+                <div className="rounded-3xl border border-neutral-200 bg-white p-5">
+                  <p className="font-mono text-xs uppercase tracking-[0.18em] text-neutral-400">Output</p>
+                  <p className="mt-3 break-all font-mono text-sm text-neutral-800">{outputDir}/renders</p>
+                </div>
+                <div className="rounded-3xl border border-neutral-200 bg-white p-5">
+                  <p className="font-mono text-xs uppercase tracking-[0.18em] text-neutral-400">Mode</p>
+                  <p className="mt-3 text-sm text-neutral-800">
+                    {autoProduceMode === "quality" ? "Quality5" : "Fast5"} · {companyId} · {status}
+                  </p>
+                </div>
+              </div>
+              {scanSummary && (
+                <pre className="mt-5 max-h-[420px] overflow-auto rounded-3xl border border-neutral-200 bg-white p-5 font-mono text-xs leading-5 text-neutral-500">
+                  {scanSummary}
+                </pre>
+              )}
+            </div>
+          </section>
         </section>
 
-        <footer className="grid shrink-0 gap-2 border-t border-emerald-500/20 bg-black/70 px-5 py-3 font-mono text-[11px] uppercase tracking-[0.14em] text-zinc-500 md:grid-cols-5">
-          <span>Output: {outputDir}/renders</span>
-          <span>Queue: {filteredCount} candidates</span>
-          <span>Mode: {autoProduceMode === "quality" ? "Quality5" : "Fast5"}</span>
-          <span>
-            Daily: {dailyJob ? `${dailyJob.status} ${dailyJob.producedCount}/${dailyJob.targetVideos}` : "idle"}
-          </span>
-          <span>
-            Selected: {selectedEntry ? truncateMiddle(selectedEntry.candidate.id, 30) : "none"}
-          </span>
+        <footer className="shrink-0 border-t border-neutral-200 bg-[#fbfaf6]/90 px-5 py-3 backdrop-blur">
+          <nav className="mx-auto grid max-w-5xl grid-cols-3 gap-2 rounded-full border border-neutral-200 bg-white/80 p-1 shadow-sm md:grid-cols-6">
+            {consoleViews.map((view) => (
+              <button
+                key={view.id}
+                onClick={() => setActiveConsoleView(view.id)}
+                className={`rounded-full px-3 py-2 text-left transition ${
+                  activeConsoleView === view.id
+                    ? "bg-neutral-950 text-white shadow-sm"
+                    : "text-neutral-500 hover:bg-neutral-100 hover:text-neutral-950"
+                }`}
+              >
+                <span className="block text-xs font-semibold">{view.label}</span>
+                <span
+                  className={`mt-0.5 block font-mono text-[10px] uppercase tracking-[0.16em] ${
+                    activeConsoleView === view.id ? "text-white/60" : "text-neutral-400"
+                  }`}
+                >
+                  {view.value}
+                </span>
+              </button>
+            ))}
+          </nav>
         </footer>
       </div>
     </main>

@@ -84,6 +84,8 @@ type CardBrollPayload = {
   lines: string[];
 };
 
+const ENABLE_TEXT_CARD_BROLL = false;
+
 function hashValue(input: string): string {
   return createHash("sha1").update(input).digest("hex");
 }
@@ -180,6 +182,11 @@ async function resolveBrandBroll(
 } | null> {
   const assets = await listBrandAssets(company);
   if (assets.length === 0) {
+    return null;
+  }
+  if (company.id === "luel") {
+    // The Luel folder mostly contains explanatory SVG diagrams. Those read like
+    // text/PPT B-roll, so production should prefer photo/GIF/generated cutaways.
     return null;
   }
 
@@ -305,7 +312,7 @@ function brollStyleDescriptor(visualStyle?: CreativeVisualStyle): string {
     case "meme-reaction":
       return "short-form reaction meme still, expressive face, simple readable composition, playful but not psychedelic";
     case "data-heavy":
-      return "clean data-driven visual metaphor, dashboards, job boards, money, charts, strong contrast, no readable text";
+      return "data-driven visual cutaway, real objects, phones, money, people, job boards, expressive composition, no charts or readable text";
     case "mixed-fast":
       return "fast-cut social video still, clear subject, punchy color accents, realistic or sitcom-adjacent, not chaotic";
     default:
@@ -327,7 +334,7 @@ function buildSyntheticBrollPrompt(segment: PlannedSegment, visualStyle?: Creati
   ].join(" ").replace(/\s+/g, " ").trim();
 
   const style =
-    `${brollStyleDescriptor(visualStyle)}, clean composition, natural colors with punchy blue green yellow or pink accents, funny but not surreal, not a corporate slide, not a stock photo, not horror, not doom, not psychedelic, not acid-trip, not toxic gas, not poison fog, not emoji mascot, not giant smiley face, not demonic, avoid red and orange dominated palettes`;
+    `${brollStyleDescriptor(visualStyle)}, vertical split-screen friendly cutaway, clear image-first composition, natural colors with punchy blue green yellow or pink accents, funny but not surreal, not a corporate slide, not a text card, not a chart card, not an icon board, not a stock photo, not horror, not doom, not psychedelic, not acid-trip, not toxic gas, not poison fog, not emoji mascot, not giant smiley face, not demonic, avoid red and orange dominated palettes`;
 
   if (visualType === "company_visual") {
     return `${style}. A tech-company scene inspired by: ${subject}. Use offices, laptops, recruiters, engineers, money, hiring boards, layoff notices, or city buildings. Keep it semi-realistic or adult animated sitcom style. No real logos and no readable text.`;
@@ -336,13 +343,13 @@ function buildSyntheticBrollPrompt(segment: PlannedSegment, visualStyle?: Creati
     return `${style}. A symbolic scene about a famous tech person or executive moment: ${subject}. Use an office, stage, interview, or press-conference vibe. Make it generic and caricature-like, not a photorealistic fake portrait. No readable text.`;
   }
   if (visualType === "data_visual") {
-    return `${style}. A visual metaphor for shocking numbers and charts: ${subject}. Use dashboards, charts, money, job boards, screens, and worried workers. Keep numbers implied visually, not as readable text. No readable text.`;
+    return `${style}. A visual metaphor for shocking numbers: ${subject}. Use human reaction, money, phones, office props, job boards, or physical scale contrast. Avoid charts, graphs, dashboards, numbers as text, and infographic layouts. No readable text.`;
   }
   if (visualType === "reaction_meme") {
     return `${style}. A reaction image for this line: ${segment.text}. Confused, shocked, panicking, or mind-blown adult animated sitcom expression. No readable text.`;
   }
   if (visualType === "playbook_visual") {
-    return `${style}. A visual metaphor for a broken process or confusing playbook: ${subject}. Use flowcharts, doors, folders, checklists, waiting rooms, and mild absurdity. No readable text.`;
+    return `${style}. A visual metaphor for a broken process or confusing playbook: ${subject}. Use a waiting room, maze, door hallway, messy desk, inbox chaos, or adult animated sitcom reaction. Avoid flowcharts, checklists, labels, and readable text.`;
   }
 
   return `${style}. Visualize this spoken line as a comedic but grounded meme scene: ${segment.text}. No readable text.`;
@@ -705,13 +712,13 @@ async function chooseBestImageCandidate(
     `Search query: ${segment.brollPlan?.searchQuery ?? ""}`,
     `Visual role: ${segment.brollPlan?.visualType ?? "none"}`,
     "The image will appear briefly in the top half of a vertical video.",
-    "Accept screenshots only when the line is about apps, phones, websites, dashboards, messages, or charts.",
+    "Accept screenshots only when the line is about apps, phones, websites, messages, camera rolls, or real source pages.",
     "Reject blurry, low-quality, heavily watermarked, collaged, or unrelated images.",
-    "Reject generic stock portraits, headache/stress photos, white-background square photos, fake UI, fake pricing, and anything that looks AI-generated.",
-    "Prefer brainrot-native proof visuals: real company logos/headquarters/news photos, real person photos, webpage receipts, charts, GitHub pages, job postings, or concrete data visuals.",
+    "Reject generic stock portraits, headache/stress photos, white-background square photos, fake UI, fake pricing, chart-only images, text-only images, icon boards, and anything that looks AI-generated.",
+    "Prefer image-first brainrot-native cutaways: real company photos, real person photos, phone camera-roll screens, payout/phone screenshots, Family-Guy-adjacent reaction stills, GIF-like reactions, job posting screenshots, or concrete human scenes.",
     "If the visual role is company_visual, the winner must clearly relate to the named company.",
     "If the visual role is person_visual, the winner must clearly show or identify the named real person.",
-    "If the visual role is data_visual, prefer charts, headline screenshots, or visuals with the relevant number context.",
+    "If the visual role is data_visual, prefer human/money/job-market visuals or real screenshots with context. Do not choose abstract charts unless the screenshot itself is the source.",
     "If none are good enough, return an empty winnerId.",
   ].join("\n");
 
@@ -1118,7 +1125,7 @@ async function resolveAutoBroll(
     const syntheticPrompt = buildSyntheticBrollPrompt(segment, visualStyle);
     const safePrompt = [
       syntheticPrompt,
-      "Use balanced colors: realistic office neutrals with tasteful blues, greens, yellows, or pink accents. Keep it readable and grounded. Tutorial overlay visuals may use generic unbranded phone screens, camera rolls, task lists, upload steps, consent/license checks, and payout receipts. Avoid psychedelic backgrounds, hallucination visuals, poison gas vibes, toxic smoke, giant emoji characters, huge smiley faces, doom, horror, hell, gore, demonic imagery, nightmare expressions, and red/orange dominant palettes. Do not include real logos, brand offer graphics, product pricing tables, branded website screenshots, or fake branded app screens.",
+      "Use balanced colors: realistic office neutrals with tasteful blues, greens, yellows, or pink accents. Keep it readable and grounded. Visuals may show generic unbranded phones, camera rolls, creators recording, microphones, laptops, payout moments, or everyday life footage. Avoid text cards, source receipt boards, charts, graphs, icon boards, infographics, psychedelic backgrounds, hallucination visuals, poison gas vibes, toxic smoke, giant emoji characters, huge smiley faces, doom, horror, hell, gore, demonic imagery, nightmare expressions, and red/orange dominant palettes. Do not include real logos, brand offer graphics, product pricing tables, branded website screenshots, or fake branded app screens.",
     ].join(" ");
     const bytes = await generateImageWithOpenAI(safePrompt);
     if (!validateImageBytes(bytes, "image/png")) {
@@ -1199,7 +1206,7 @@ export async function resolveBrollForSegment(params: {
     resolved = await resolveAutoBroll(company, segment, usedBrollUrls, visualStyle);
   }
 
-  if (!resolved && segment.brollPlan) {
+  if (!resolved && segment.brollPlan && ENABLE_TEXT_CARD_BROLL) {
     resolved = resolveCardBroll(segment, company);
   }
 
