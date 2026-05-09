@@ -1,21 +1,26 @@
 import { NextResponse } from "next/server";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 
 import { getCompanyConfig } from "@/config/brand";
 import { getCharacter } from "@/config/characters";
-import { resolveSegmentDurationSec } from "@/lib/audioTiming";
+import { INTER_SEGMENT_PAUSE_SEC, resolveSegmentDurationSec } from "@/lib/audioTiming";
 import { resolveBrollForSegment } from "@/lib/broll";
-import { synthesizeSpeech } from "@/lib/elevenlabs";
+import { synthesizeSpeechDetailed } from "@/lib/elevenlabs";
 import {
-  GENERATED_DIR,
+  GENERATED_AUDIO_DIR,
+  ensureGeneratedDirs,
   generatedAssetUrl,
   getGeneratedPropsPath,
+  writeGeneratedJsonAtomically,
 } from "@/lib/generatedPaths";
 import { updateHistorySelection } from "@/lib/history";
 import { planSegments } from "@/lib/planner";
 import { normalizeForMatch, parseScript, ScriptParseError } from "@/lib/parseScript";
 import { toFrameSegments } from "@/lib/toFrameSegments";
+import { alignCaptionWordsToTimings, prepareTtsText } from "@/lib/ttsText";
 import {
   isSelectedBackgroundVideo,
   type GenerateResponse,
@@ -28,6 +33,30 @@ import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
 import { transcribeWords } from "@/lib/whisper";
 
 export const dynamic = "force-dynamic";
+
+const execFileAsync = promisify(execFile);
+
+function validateMp3Bytes(bytes: Buffer): boolean {
+  if (bytes.length < 3) return false;
+  if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return true;
+  if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return true;
+  return false;
+}
+
+async function measureMp3DurationSec(filePath: string): Promise<number | null> {
+  try {
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error",
+      "-show_entries", "format=duration",
+      "-of", "default=noprint_wrappers=1:nokey=1",
+      filePath,
+    ]);
+    const parsed = parseFloat(stdout.trim());
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 const HIGHLIGHT_COLORS = ["#EF4444", "#22C55E", "#3B82F6", "#F59E0B", "#A855F7"];
 
@@ -43,42 +72,16 @@ async function readExistingBackground(
   }
 }
 
-function stripJunkTokens(text: string): string {
-  return text
-    .replace(/\bvertical\s*\|\s*(peter|stewie)\b/gi, "")
-    .replace(/\b(peter|stewie)\s*\|\s*vertical\b/gi, "")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-}
-
-function normalizeSpokenNumbers(text: string): string {
-  return text
-    .replace(/\$\s*(\d+)k\b/gi, "$1 thousand dollars")
-    .replace(/\$\s*(\d+)m\b/gi, "$1 million dollars")
-    .replace(/\b(\d+)k\b/gi, "$1 thousand")
-    .replace(/\b(\d+)m\b/gi, "$1 million")
-    .replace(/\bL\s*(\d+)\b/g, "level $1")
-    .replace(/\b(\d+)%\b/g, "$1 percent")
-    .trim();
-}
-
-function prepareSpokenText(text: string): string {
-  return normalizeSpokenNumbers(stripJunkTokens(text));
-}
-
-function alignScriptWords(
-  scriptText: string,
-  whisperWords: Array<{ text: string; start: number; end: number }>,
-): Array<{ text: string; start: number; end: number }> {
-  const scriptTokens = scriptText.split(/\s+/).filter(Boolean);
-  if (scriptTokens.length === whisperWords.length) {
-    return whisperWords.map((word, index) => ({
-      text: scriptTokens[index],
-      start: word.start,
-      end: word.end,
-    }));
+async function readExistingVisualStyle(
+  propsPath: string,
+): Promise<MainCompositionInputProps["visualStyle"]> {
+  try {
+    const raw = await readFile(propsPath, "utf8");
+    const props = JSON.parse(raw) as Partial<MainCompositionInputProps>;
+    return props.visualStyle;
+  } catch {
+    return undefined;
   }
-  return whisperWords.map((word) => ({ ...word }));
 }
 
 function resolveHighlightIndices(
@@ -142,7 +145,7 @@ export async function PATCH(req: Request) {
   const company = getCompanyConfig(body.companyId);
   if (!company) {
     return NextResponse.json(
-      { error: "`companyId` must be one of: interviewcoder, cluely." },
+      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
       { status: 400 },
     );
   }
@@ -158,6 +161,7 @@ export async function PATCH(req: Request) {
   const scopedVariantId = getCompanyScopedVariantId(company.id, variantId);
   const propsPath = getGeneratedPropsPath(company.id, variantId);
   const existingBackground = await readExistingBackground(propsPath);
+  const existingVisualStyle = await readExistingVisualStyle(propsPath);
 
   const lines = body.script.split(/\r?\n/);
   if (body.lineNumber < 1 || body.lineNumber > lines.length) {
@@ -177,26 +181,46 @@ export async function PATCH(req: Request) {
     throw error;
   }
 
-  await mkdir(GENERATED_DIR, { recursive: true });
+  await ensureGeneratedDirs();
   const planned = await planSegments(parsed, company);
   const rendered: RenderedSegment[] = [];
   const usedBrollUrls = new Set<string>();
 
   for (let index = 0; index < planned.length; index++) {
     const segment = planned[index];
-    const spokenText = prepareSpokenText(segment.text);
+    const preparedText = prepareTtsText(segment.text);
     const character = getCharacter(segment.speaker);
     if (!character) {
       throw new Error(`Unknown speaker "${segment.speaker}" slipped past planning.`);
     }
 
-    const mp3 = await synthesizeSpeech({ text: spokenText, voice: character.voice });
+    const speech = await synthesizeSpeechDetailed({
+      text: preparedText.spokenText,
+      voice: character.voice,
+    });
+    const mp3 = speech.audio;
     const fileName = `seg-${scopedVariantId}-${String(index).padStart(3, "0")}.mp3`;
-    await writeFile(path.join(GENERATED_DIR, fileName), mp3);
-    const audioUrl = generatedAssetUrl(fileName);
+    const filePath = path.join(GENERATED_AUDIO_DIR, fileName);
+    await writeFile(filePath, mp3);
+    const audioUrl = generatedAssetUrl("audio", fileName);
 
-    const rawWords = await transcribeWords(mp3);
-    const alignedWords = alignScriptWords(spokenText, rawWords);
+    if (!validateMp3Bytes(mp3)) {
+      console.warn(`[generate/segment] TTS returned invalid audio for segment ${index + 1} (${mp3.length}B), skipping segment.`);
+      continue;
+    }
+
+    const measuredSec = await measureMp3DurationSec(filePath);
+    if (measuredSec === null) {
+      console.warn(`[generate/segment] ffprobe unavailable for ${fileName}, falling back to Whisper-estimated duration`);
+    }
+
+    const timedWords = speech.words ?? await transcribeWords(mp3);
+    const alignedWords = alignCaptionWordsToTimings(
+      preparedText.captionText,
+      timedWords,
+      preparedText.tokenMap,
+      measuredSec ?? undefined,
+    );
     const highlightIndices = resolveHighlightIndices(alignedWords, segment.highlightPhrases);
     const words = alignedWords.map((word, wordIndex) => ({
       ...word,
@@ -204,13 +228,16 @@ export async function PATCH(req: Request) {
       highlightColor: highlightIndices.get(wordIndex),
     }));
 
-    const durationSec = resolveSegmentDurationSec(words);
+    const durationSec = measuredSec !== null
+      ? measuredSec + INTER_SEGMENT_PAUSE_SEC
+      : resolveSegmentDurationSec(words);
     const broll = await resolveBrollForSegment({
       company,
       segment,
       words,
       durationSec,
       usedBrollUrls,
+      visualStyle: existingVisualStyle,
     });
     if (broll?.url) {
       usedBrollUrls.add(broll.url);
@@ -219,7 +246,7 @@ export async function PATCH(req: Request) {
     rendered.push({
       id: segment.id,
       lineNumber: segment.lineNumber,
-      text: spokenText,
+      text: preparedText.captionText,
       speaker: segment.speaker,
       speakerSource: segment.speakerSource,
       highlightPhrases: segment.highlightPhrases,
@@ -236,12 +263,10 @@ export async function PATCH(req: Request) {
     companyId: company.id,
     companyAssetFolder: company.assetFolder,
     background: existingBackground,
+    visualStyle: existingVisualStyle,
     segments: rendered,
   };
-  await writeFile(
-    propsPath,
-    JSON.stringify(toFrameSegments(response), null, 2),
-  );
+  await writeGeneratedJsonAtomically(propsPath, toFrameSegments(response));
   await updateHistorySelection({
     companyId: company.id,
     sourceUrl: body.sourceUrl ?? null,

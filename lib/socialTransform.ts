@@ -9,6 +9,7 @@ import {
   writeQueueAtomic,
 } from "@/lib/discovery/store";
 import { appendHistoryEntry } from "@/lib/history";
+import { gradeSourceQuality } from "@/lib/sourceQuality";
 import { rewriteLinkedinPostToViralScripts } from "@/lib/viralRewrite";
 import type {
   SocialSourcePost,
@@ -26,6 +27,7 @@ export type SocialTransformRequest = {
   mode?: "full" | "hooks-only";
   intensity?: "normal" | "aggressive";
   force?: boolean;
+  allowWeakBridge?: boolean;
 };
 
 export function validateSocialTransformRequest(value: unknown): SocialTransformRequest {
@@ -44,7 +46,7 @@ export function validateSocialTransformRequest(value: unknown): SocialTransformR
   }
   const company = getCompanyConfig(body.companyId);
   if (!company) {
-    throw new Error("`companyId` must be one of: interviewcoder, cluely.");
+    throw new Error("`companyId` must be one of: interviewcoder, cluely, luel.");
   }
   return {
     companyId: company.id,
@@ -54,6 +56,7 @@ export function validateSocialTransformRequest(value: unknown): SocialTransformR
     mode: body.mode,
     intensity: body.intensity,
     force: body.force === true,
+    allowWeakBridge: body.allowWeakBridge === true,
   };
 }
 
@@ -72,10 +75,12 @@ async function persistTransformResult(
       return;
     }
 
-    entry.bridgePlans = {
-      ...(entry.bridgePlans ?? {}),
-      [request.companyId]: response.bridgePlan,
-    };
+    if (response.bridgePlan) {
+      entry.bridgePlans = {
+        ...(entry.bridgePlans ?? {}),
+        [request.companyId]: response.bridgePlan,
+      };
+    }
     entry.updatedAt = new Date().toISOString();
 
     if (response.kind === "rejected") {
@@ -101,7 +106,20 @@ export async function transformSocialPost(
 ): Promise<ViralRewriteResponse> {
   const company = getCompanyConfig(request.companyId);
   if (!company) {
-    throw new Error("`companyId` must be one of: interviewcoder, cluely.");
+    throw new Error("`companyId` must be one of: interviewcoder, cluely, luel.");
+  }
+
+  const sourceQuality = await gradeSourceQuality(request.post);
+  if (sourceQuality.grade === "REJECT" && !request.force) {
+    const rejected: ViralRewriteRejectedResponse = {
+      kind: "rejected",
+      companyId: company.id,
+      originalPost: request.post,
+      reason: "source-quality",
+      sourceQuality,
+    };
+    await persistTransformResult(request, rejected);
+    return rejected;
   }
 
   const decision = await planBridge({
@@ -111,29 +129,40 @@ export async function transformSocialPost(
     candidateId: request.candidateId,
   });
 
-  if (decision.kind === "rejected") {
+  if (decision.kind === "rejected" && !request.allowWeakBridge && !request.force) {
     const rejected: ViralRewriteRejectedResponse = {
       kind: "rejected",
       companyId: company.id,
       originalPost: request.post,
       reason: "forced-bridge",
       bridgePlan: decision.plan,
+      sourceQuality,
     };
     await persistTransformResult(request, rejected);
     return rejected;
   }
+
+  const bridgePlan = decision.plan;
+  const bridgeWarning =
+    decision.kind === "rejected"
+      ? request.force
+        ? `Manual force accepted: ${decision.plan.judgeReasoning}`
+        : `Weak bridge accepted for automation fallback: ${decision.plan.judgeReasoning}`
+      : decision.bridgeWarning;
 
   const accepted = await rewriteLinkedinPostToViralScripts(
     company,
     request.post,
     request.mode ?? "full",
     request.intensity ?? "normal",
-    decision.plan,
+    bridgePlan,
+    sourceQuality,
   );
   const response: ViralRewriteAcceptedResponse = {
     ...accepted,
-    bridgePlan: decision.plan,
-    bridgeWarning: decision.bridgeWarning,
+    bridgePlan,
+    bridgeWarning,
+    sourceQuality,
   };
 
   await persistTransformResult(request, response);

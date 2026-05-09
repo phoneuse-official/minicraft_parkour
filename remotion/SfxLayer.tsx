@@ -1,21 +1,21 @@
-import { AbsoluteFill, Audio, staticFile } from "remotion";
-import type { FrameCaptionGroup } from "@/lib/types";
+import { AbsoluteFill, Audio, Sequence, staticFile } from "remotion";
 
-export const SfxLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups }) => {
-  const highlightedGroups = groups.filter((group) =>
-    group.words.some((word) => word.highlighted),
-  );
+const SFX_VOLUME = 0.15;
+const SFX_ENABLED = true;
+
+export const SfxLayer: React.FC<{ transitionFrames: number[] }> = ({ transitionFrames }) => {
+  if (!SFX_ENABLED || transitionFrames.length === 0) return null;
 
   return (
     <AbsoluteFill>
-      {highlightedGroups.map((group) => (
-        <Audio
-          key={`sfx-${group.startFrame}`}
-          src={staticFile("assets/sfx/pop.wav")}
-          volume={0.2}
-          startFrom={0}
-          endAt={8}
-        />
+      {transitionFrames.map((frame) => (
+        <Sequence key={`sfx-transition-${frame}`} from={frame} layout="none">
+          <Audio
+            src={staticFile("assets/sfx/transition-pop.mp3")}
+            volume={SFX_VOLUME}
+            startFrom={0}
+          />
+        </Sequence>
       ))}
     </AbsoluteFill>
   );

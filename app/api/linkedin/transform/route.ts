@@ -9,6 +9,19 @@ import type { ViralRewriteRequest } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 90;
+
+const TRANSFORM_TIMEOUT_MS = 90_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  const timer = new Promise<never>((_, reject) =>
+    setTimeout(
+      () => reject(new Error("Transform timed out after 90s. Try again.")),
+      ms,
+    ),
+  );
+  return Promise.race([promise, timer]);
+}
 
 function statusForError(error: unknown): number {
   if (isDiscoveryLockError(error)) {
@@ -41,9 +54,12 @@ export async function POST(req: Request) {
       ...body,
       source: "manual",
     });
-    const response = await transformSocialPost(request, {
-      appendHistoryOnAccepted: true,
-    });
+    console.time("transform");
+    const response = await withTimeout(
+      transformSocialPost(request, { appendHistoryOnAccepted: true }),
+      TRANSFORM_TIMEOUT_MS,
+    );
+    console.timeEnd("transform");
     return NextResponse.json(response);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

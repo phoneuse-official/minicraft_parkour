@@ -37,6 +37,7 @@ const DEFAULT_PROPS: MainCompositionInputProps = {
           text: "Hey Stewie check",
           startFrame: 0,
           endFrame: 60,
+          layout: { fontSize: 96, lines: ["Hey Stewie check"] },
           words: [
             { text: "Hey", startFrame: 0, endFrame: 15 },
             { text: "Stewie", startFrame: 15, endFrame: 40 },
@@ -47,6 +48,7 @@ const DEFAULT_PROPS: MainCompositionInputProps = {
           text: "this out",
           startFrame: 60,
           endFrame: 90,
+          layout: { fontSize: 104, lines: ["this out"] },
           words: [
             { text: "this", startFrame: 60, endFrame: 75 },
             { text: "out", startFrame: 75, endFrame: 90 },
@@ -79,6 +81,7 @@ const DEFAULT_PROPS: MainCompositionInputProps = {
           text: "What is this",
           startFrame: 0,
           endFrame: 48,
+          layout: { fontSize: 98, lines: ["What is this"] },
           words: [
             { text: "What", startFrame: 0, endFrame: 18 },
             { text: "is", startFrame: 18, endFrame: 30 },
@@ -89,6 +92,7 @@ const DEFAULT_PROPS: MainCompositionInputProps = {
           text: "madness",
           startFrame: 48,
           endFrame: 75,
+          layout: { fontSize: 108, lines: ["madness"] },
           words: [{ text: "madness", startFrame: 48, endFrame: 75 }],
         },
       ],

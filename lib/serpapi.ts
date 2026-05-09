@@ -1,6 +1,7 @@
 import "server-only";
 
 const SERPAPI_BASE_URL = "https://serpapi.com/search.json";
+let quotaExhausted = false;
 
 export type SerpApiImageCandidate = {
   id: string;
@@ -34,7 +35,7 @@ export async function searchSerpApiImages(
   count = 6,
 ): Promise<SerpApiImageCandidate[]> {
   const apiKey = getSerpApiKey();
-  if (!apiKey || query.trim() === "") {
+  if (!apiKey || quotaExhausted || query.trim() === "") {
     return [];
   }
 
@@ -48,6 +49,10 @@ export async function searchSerpApiImages(
   const response = await fetch(url);
   if (!response.ok) {
     const body = await response.text();
+    if (response.status === 429) {
+      quotaExhausted = true;
+      console.warn("[broll] SerpAPI quota exhausted — falling back to Brave/DALL-E for ALL future searches this session. Rotate or top up SERPAPI_API_KEY.");
+    }
     throw new Error(`SerpAPI image search failed (${response.status}): ${body}`);
   }
 

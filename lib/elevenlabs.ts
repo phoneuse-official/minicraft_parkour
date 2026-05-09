@@ -2,9 +2,29 @@
 // TTS wrapper supporting ElevenLabs and Fish Audio.
 
 import { loadEnvFiles } from "./loadEnv";
+import { wordsFromCharacterAlignment } from "./ttsText";
+import type { Word } from "./types";
 
 const BASE_URL = "https://api.elevenlabs.io/v1/text-to-speech";
 const FISH_BASE_URL = "https://api.fish.audio";
+
+type SynthesizeSpeechResult = {
+  audio: Buffer;
+  words: Word[] | null;
+  timingSource: "elevenlabs" | "none";
+};
+
+type ElevenLabsAlignment = {
+  characters?: string[];
+  character_start_times_seconds?: number[];
+  character_end_times_seconds?: number[];
+};
+
+type ElevenLabsTimestampResponse = {
+  audio_base64?: string;
+  alignment?: ElevenLabsAlignment;
+  normalized_alignment?: ElevenLabsAlignment;
+};
 
 /**
  * Converts a line of text to an mp3 using a specific ElevenLabs voice.
@@ -24,6 +44,23 @@ export async function synthesizeSpeech(params: {
         speed?: number;
       };
 }): Promise<Buffer> {
+  const result = await synthesizeSpeechDetailed(params);
+  return result.audio;
+}
+
+export async function synthesizeSpeechDetailed(params: {
+  text: string;
+  voice:
+    | {
+        provider: "elevenlabs";
+        voiceId: string;
+      }
+    | {
+        provider: "fish";
+        referenceEnvVar: string;
+        speed?: number;
+      };
+}): Promise<SynthesizeSpeechResult> {
   await loadEnvFiles();
 
   if (params.voice.provider === "fish") {
@@ -59,12 +96,74 @@ export async function synthesizeSpeech(params: {
     }
 
     const arrayBuffer = await response.arrayBuffer();
-    return Buffer.from(arrayBuffer);
+    return {
+      audio: Buffer.from(arrayBuffer),
+      words: null,
+      timingSource: "none",
+    };
   }
 
   const apiKey = process.env.ELEVENLABS_API_KEY;
   if (!apiKey) {
     throw new Error("Missing ELEVENLABS_API_KEY in .env.local");
+  }
+
+  const timestampResponse = await fetch(`${BASE_URL}/${params.voice.voiceId}/with-timestamps`, {
+    method: "POST",
+    headers: {
+      "xi-api-key": apiKey,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({
+      text: params.text,
+      model_id: "eleven_multilingual_v2",
+      voice_settings: {
+        stability: 0.45,
+        similarity_boost: 0.82,
+        style: 0.22,
+        use_speaker_boost: true,
+      },
+      apply_text_normalization: "on",
+    }),
+  });
+
+  if (timestampResponse.ok) {
+    const data = (await timestampResponse.json()) as ElevenLabsTimestampResponse;
+    if (data.audio_base64) {
+      const audio = Buffer.from(data.audio_base64, "base64");
+      const rawAlignment = data.alignment;
+      const normalizedAlignment = data.normalized_alignment;
+      const rawCharacters = rawAlignment?.characters ?? [];
+      const rawStarts = rawAlignment?.character_start_times_seconds ?? [];
+      const rawEnds = rawAlignment?.character_end_times_seconds ?? [];
+      const useRawAlignment =
+        rawCharacters.length > 0 &&
+        rawStarts.length === rawCharacters.length &&
+        rawEnds.length === rawCharacters.length;
+      const alignment = useRawAlignment ? rawAlignment : normalizedAlignment;
+      const alignmentText = useRawAlignment
+        ? params.text
+        : (alignment?.characters ?? []).join("");
+      const words = alignment
+        ? wordsFromCharacterAlignment(
+            alignmentText,
+            alignment.characters ?? [],
+            alignment.character_start_times_seconds ?? [],
+            alignment.character_end_times_seconds ?? [],
+          )
+        : [];
+      return {
+        audio,
+        words: words.length > 0 ? words : null,
+        timingSource: words.length > 0 ? "elevenlabs" : "none",
+      };
+    }
+  } else {
+    const body = await timestampResponse.text().catch(() => "");
+    console.warn(
+      `[elevenlabs] with-timestamps failed (${timestampResponse.status}); falling back to audio-only TTS: ${body}`,
+    );
   }
 
   const response = await fetch(`${BASE_URL}/${params.voice.voiceId}`, {
@@ -78,11 +177,12 @@ export async function synthesizeSpeech(params: {
       text: params.text,
       model_id: "eleven_multilingual_v2",
       voice_settings: {
-        stability: 0.4,
-        similarity_boost: 0.8,
-        style: 0.3,
+        stability: 0.45,
+        similarity_boost: 0.82,
+        style: 0.22,
         use_speaker_boost: true,
       },
+      apply_text_normalization: "on",
     }),
   });
 
@@ -92,5 +192,9 @@ export async function synthesizeSpeech(params: {
   }
 
   const arrayBuffer = await response.arrayBuffer();
-  return Buffer.from(arrayBuffer);
+  return {
+    audio: Buffer.from(arrayBuffer),
+    words: null,
+    timingSource: "none",
+  };
 }

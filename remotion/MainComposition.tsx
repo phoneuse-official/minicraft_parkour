@@ -12,6 +12,7 @@ import { SfxLayer } from "./SfxLayer";
 export const MainComposition: React.FC<MainCompositionInputProps> = ({
   background,
   companyAssetFolder,
+  visualStyle,
   segments,
 }) => {
   const placedSegments = segments.map((seg, index) => ({
@@ -24,10 +25,17 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
       ),
   }));
 
+  const transitionFrames = placedSegments
+    .filter((_, i) => i > 0 && placedSegments[i].speaker !== placedSegments[i - 1].speaker)
+    .map((seg) => seg.from);
+  console.log(`[MainComposition] speaker transitions at frames: ${transitionFrames.join(", ")}`);
+
   return (
     <AbsoluteFill style={{ backgroundColor: "black" }}>
       {/* Full-composition background (plays once across the whole video). */}
-      <BackgroundLayer background={background ?? null} />
+      <BackgroundLayer background={background ?? null} visualStyle={visualStyle} />
+      {/* Speaker-transition SFX — one pop per character switch, composition-scoped. */}
+      <SfxLayer transitionFrames={transitionFrames} />
 
       {/* Per-segment layers wrapped in <Sequence>. */}
       {placedSegments.map((seg, i) => (
@@ -41,11 +49,11 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
             audioUrl={seg.audioUrl}
             durationInFrames={seg.durationInFrames}
           />
-          <SfxLayer groups={seg.captionGroups} />
-          {seg.broll && <BRollLayer broll={seg.broll} />}
+          {seg.broll && <BRollLayer broll={seg.broll} visualStyle={visualStyle} />}
           <CharacterLayer
             speaker={seg.speaker}
             companyAssetFolder={companyAssetFolder}
+            characterPreset={visualStyle?.characterPreset}
           />
           <CaptionLayer groups={seg.captionGroups} />
         </Sequence>

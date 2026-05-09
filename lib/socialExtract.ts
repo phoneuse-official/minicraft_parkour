@@ -7,7 +7,7 @@ import type {
   SocialSourcePlatform,
 } from "./types";
 
-const FETCH_TIMEOUT_MS = 12000;
+const FETCH_TIMEOUT_MS = 5000;
 const USER_AGENT =
   "Mozilla/5.0 (compatible; InterviewPeterBot/1.0; +https://interviewpeter.local)";
 
@@ -389,7 +389,15 @@ function redditMedia(item: JsonRecord): LinkedinMediaItem[] {
 }
 
 async function extractRedditPost(sourceUrl: string): Promise<LinkedinPost> {
-  const payload = await fetchJson(redditJsonUrl(sourceUrl));
+  let payload: unknown;
+  try {
+    payload = await fetchJson(redditJsonUrl(sourceUrl));
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `Reddit could not be reached (${reason}). Please paste the post manually.`,
+    );
+  }
   const listing = Array.isArray(payload) ? asRecord(payload[0]) : asRecord(payload);
   const listingData = asRecord(listing?.data);
   const children = Array.isArray(listingData?.children) ? listingData.children : [];
@@ -658,5 +666,7 @@ export async function extractSocialPost(sourceUrl: string): Promise<LinkedinPost
       return extractRedditPost(sourceUrl);
     case "github":
       return extractGithubLink(sourceUrl);
+    case "web":
+      throw new Error("Generic web links are supported in discovery, not manual extraction.");
   }
 }

@@ -3,11 +3,10 @@ import {
   OffthreadVideo,
   Video,
   staticFile,
-  useCurrentFrame,
   useVideoConfig,
 } from "remotion";
 import { getBackgroundPublicUrl } from "@/config/backgroundVideos";
-import type { SelectedBackgroundVideo } from "@/lib/types";
+import type { CreativeVisualStyle, SelectedBackgroundVideo } from "@/lib/types";
 
 /**
  * Full-composition background. New generated props use an OffthreadVideo slice
@@ -16,16 +15,23 @@ import type { SelectedBackgroundVideo } from "@/lib/types";
  */
 export const BackgroundLayer: React.FC<{
   background: SelectedBackgroundVideo | null;
-}> = ({ background }) => {
-  const frame = useCurrentFrame();
+  visualStyle?: CreativeVisualStyle;
+}> = ({ background, visualStyle }) => {
   const { fps } = useVideoConfig();
-  const scale = 1.05 + frame * 0.00003;
+  const filter =
+    visualStyle?.captionPalette === "mint-white"
+      ? "blur(2px) brightness(0.76) saturate(1.08)"
+      : visualStyle?.captionPalette === "sky-gold"
+        ? "blur(2px) brightness(0.78) saturate(1.02) hue-rotate(5deg)"
+        : visualStyle?.captionPalette === "pink-lemon"
+          ? "blur(2px) brightness(0.74) saturate(0.98) hue-rotate(-5deg)"
+          : "blur(2px) brightness(0.8)";
   const mediaStyle = {
     width: "100%",
     height: "100%",
     objectFit: "cover" as const,
-    filter: "blur(2px) brightness(0.8)",
-    transform: `scale(${scale})`,
+    filter,
+    transform: "scale(1.06)",
   };
 
   const fallback = (
@@ -34,7 +40,7 @@ export const BackgroundLayer: React.FC<{
         src={staticFile("assets/background.mp4")}
         muted
         loop
-        delayRenderTimeoutInMilliseconds={120000}
+        delayRenderTimeoutInMilliseconds={180000}
         delayRenderRetries={2}
         style={mediaStyle}
       />
@@ -45,7 +51,9 @@ export const BackgroundLayer: React.FC<{
     return fallback;
   }
 
-  const remoteSrc = getBackgroundPublicUrl(background.path);
+  const remoteSrc = background.path.startsWith("/generated/")
+    ? staticFile(background.path.replace(/^\/+/, ""))
+    : getBackgroundPublicUrl(background.path);
 
   if (!remoteSrc) {
     return fallback;
@@ -57,7 +65,7 @@ export const BackgroundLayer: React.FC<{
         src={remoteSrc}
         startFrom={Math.round(background.startSec * fps)}
         muted
-        delayRenderTimeoutInMilliseconds={120000}
+        delayRenderTimeoutInMilliseconds={180000}
         delayRenderRetries={2}
         style={mediaStyle}
       />

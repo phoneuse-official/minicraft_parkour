@@ -14,7 +14,110 @@ type FrameCaptionGroup = {
   startFrame: number;
   endFrame: number;
   words: FrameWord[];
+  layout: {
+    fontSize: number;
+    lines: string[];
+    tooDense?: boolean;
+    yPercent?: number;
+    xPercent?: number;
+    maxWidth?: number;
+    textAlign?: "left" | "center" | "right";
+    anchor?: "left" | "center" | "right";
+    themeId?: "classic-yellow" | "mint-white" | "sky-gold" | "pink-lemon" | "red-white";
+  };
 };
+
+const CAPTION_THEMES: Record<
+  NonNullable<FrameCaptionGroup["layout"]["themeId"]>,
+  { base: string; active: string; highlight: string; shadow: string }
+> = {
+  "classic-yellow": {
+    base: "#FFFF00",
+    active: "#FFFFFF",
+    highlight: "#EF4444",
+    shadow: "0 6px 12px rgba(0,0,0,0.65)",
+  },
+  "mint-white": {
+    base: "#52FFC7",
+    active: "#FFFFFF",
+    highlight: "#FACC15",
+    shadow: "0 6px 14px rgba(0,0,0,0.7)",
+  },
+  "sky-gold": {
+    base: "#7DD3FC",
+    active: "#FFFFFF",
+    highlight: "#FBBF24",
+    shadow: "0 6px 14px rgba(0,0,0,0.7)",
+  },
+  "pink-lemon": {
+    base: "#FB7185",
+    active: "#FFF7AD",
+    highlight: "#FFFFFF",
+    shadow: "0 6px 14px rgba(0,0,0,0.72)",
+  },
+  "red-white": {
+    base: "#F43F5E",
+    active: "#FFFFFF",
+    highlight: "#FACC15",
+    shadow: "0 6px 14px rgba(0,0,0,0.72)",
+  },
+};
+
+function wordsByRows(group: FrameCaptionGroup): FrameWord[][] {
+  if (!group.layout?.lines?.length) {
+    return [group.words];
+  }
+
+  const rows: FrameWord[][] = [];
+  let cursor = 0;
+  for (const line of group.layout.lines.slice(0, 2)) {
+    const lineTokens = line.split(/\s+/).filter(Boolean);
+    const row = group.words.slice(cursor, cursor + lineTokens.length);
+    if (row.length > 0) {
+      rows.push(row);
+      cursor += row.length;
+    }
+  }
+
+  if (cursor < group.words.length) {
+    if (rows.length === 0) {
+      rows.push(group.words.slice(cursor));
+    } else {
+      rows[rows.length - 1].push(...group.words.slice(cursor));
+    }
+  }
+
+  return rows.slice(0, 2);
+}
+
+function activeWordForFrame(
+  group: FrameCaptionGroup,
+  frame: number,
+): { word: FrameWord; index: number } {
+  const directIndex = group.words.findIndex(
+    (word) => frame >= word.startFrame && frame < word.endFrame,
+  );
+  if (directIndex !== -1) {
+    return {
+      word: group.words[directIndex],
+      index: directIndex,
+    };
+  }
+
+  for (let index = group.words.length - 1; index >= 0; index--) {
+    if (frame >= group.words[index].startFrame) {
+      return {
+        word: group.words[index],
+        index,
+      };
+    }
+  }
+
+  return {
+    word: group.words[0],
+    index: 0,
+  };
+}
 
 /**
  * Multi-word grouped captions in a TikTok/Reels-safe position.
@@ -24,70 +127,133 @@ type FrameCaptionGroup = {
 export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups }) => {
   const frame = useCurrentFrame();
 
-  const activeGroup = groups.find(
+  const directActiveGroup = groups.find(
     (group) => frame >= group.startFrame && frame < group.endFrame,
   );
+  const heldActiveGroup = directActiveGroup
+    ? null
+    : [...groups]
+        .reverse()
+        .find((group) => {
+          if (frame < group.endFrame || frame - group.endFrame > 6) {
+            return false;
+          }
+          const nextGroup = groups.find((candidate) => candidate.startFrame > group.endFrame);
+          return nextGroup ? frame < nextGroup.startFrame : true;
+        });
+  const activeGroup = directActiveGroup ?? heldActiveGroup;
   if (!activeGroup) return null;
 
-  const activeWordIndex = activeGroup.words.findIndex(
-    (word) => frame >= word.startFrame && frame < word.endFrame,
+  const { word: activeWord, index: activeWordIndex } = activeWordForFrame(
+    activeGroup,
+    frame,
   );
-  const activeWord = activeGroup.words[activeWordIndex] ?? activeGroup.words[0];
 
-  const localFrame = frame - activeWord.startFrame;
-  const scale = activeWord.highlighted
-    ? interpolate(localFrame, [0, 3, 6], [1.0, 1.22, 1.05], {
+  const localFrame = Math.max(0, frame - activeWord.startFrame);
+  const activeScale = activeWord.highlighted
+    ? interpolate(localFrame, [0, 3, 6], [1.0, 1.055, 1.015], {
         extrapolateRight: "clamp",
       })
-    : interpolate(localFrame, [0, 2, 4], [1.0, 1.12, 1.0], {
+    : interpolate(localFrame, [0, 2, 4], [1.0, 1.025, 1.0], {
         extrapolateRight: "clamp",
       });
 
   // Highlighted: multi-color emphasis with the same thick black stroke.
   // Normal: bright yellow with the same stroke.
-  const fontSize = 120;
+  const fontSize = activeGroup.layout?.fontSize ?? 96;
+  const rows = wordsByRows(activeGroup);
+  const theme = CAPTION_THEMES[activeGroup.layout?.themeId ?? "classic-yellow"];
+  const xPercent = activeGroup.layout?.xPercent ?? 50;
+  const yPercent = activeGroup.layout?.yPercent ?? 52;
+  const anchor = activeGroup.layout?.anchor ?? "center";
+  const translateX =
+    anchor === "left" ? "0%" : anchor === "right" ? "-100%" : "-50%";
+  const maxWidth = activeGroup.layout?.maxWidth ?? 1000;
+  const textAlign = activeGroup.layout?.textAlign ?? "center";
 
   return (
     <AbsoluteFill
       style={{
         justifyContent: "flex-start",
-        alignItems: "center",
-        paddingTop: "67%",
+        alignItems: "flex-start",
+        pointerEvents: "none",
       }}
     >
       <div
         style={{
+          position: "absolute",
+          left: `${xPercent}%`,
+          top: `${yPercent}%`,
+          transform: `translate(${translateX}, -50%)`,
           fontFamily: '"Impact", "Arial Black", "Helvetica Neue", sans-serif',
           fontSize,
           fontWeight: 900,
-          color: "#FFFF00",
-          WebkitTextStroke: "10px black",
-          textShadow:
-            "0 6px 12px rgba(0,0,0,0.65)",
+          color: theme.base,
+          WebkitTextStroke: `${Math.max(6, Math.round(fontSize * 0.08))}px black`,
+          textShadow: theme.shadow,
           textTransform: "uppercase",
-          letterSpacing: 2,
-          transform: `scale(${scale})`,
-          padding: "0 40px",
-          textAlign: "center",
-          maxWidth: "92%",
-          lineHeight: 1.1,
+          letterSpacing: 0,
+          padding: "0 44px",
+          textAlign,
+          width: maxWidth,
+          maxWidth,
+          minHeight: 250,
+          maxHeight: 340,
+          lineHeight: 1.02,
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          alignContent: "center",
+          rowGap: Math.max(2, fontSize * 0.02),
+          overflow: "hidden",
         }}
       >
-        {activeGroup.words.map((word, index) => {
-          const isActive = index === activeWordIndex;
-          const color = word.highlighted
-            ? word.highlightColor ?? "#EF4444"
-            : isActive
-              ? "#FFFFFF"
-              : "#FFFF00";
+        {rows.map((row, rowIndex) => (
+          <div
+            key={`row-${rowIndex}-${activeGroup.startFrame}`}
+            style={{
+              display: "flex",
+              justifyContent:
+                textAlign === "left"
+                  ? "flex-start"
+                  : textAlign === "right"
+                    ? "flex-end"
+                    : "center",
+              alignItems: "center",
+              columnGap: Math.max(14, fontSize * 0.14),
+              minWidth: 0,
+              width: "100%",
+              overflow: "hidden",
+            }}
+          >
+            {row.map((word) => {
+              const index = activeGroup.words.indexOf(word);
+              const isActive = index === activeWordIndex;
+              const color = word.highlighted
+                ? word.highlightColor ?? theme.highlight
+                : isActive
+                  ? theme.active
+                  : theme.base;
 
-          return (
-            <span key={`${word.text}-${word.startFrame}`} style={{ color }}>
-              {word.text.trim()}
-              {index < activeGroup.words.length - 1 ? " " : ""}
-            </span>
-          );
-        })}
+              return (
+                <span
+                  key={`${word.text}-${word.startFrame}`}
+                  style={{
+                    color,
+                    display: "inline-block",
+                    transform: isActive ? `scale(${activeScale})` : undefined,
+                    transformOrigin: "center",
+                    transition: "color 80ms linear",
+                    whiteSpace: "nowrap",
+                    maxWidth: "100%",
+                  }}
+                >
+                  {word.text.trim()}
+                </span>
+              );
+            })}
+          </div>
+        ))}
       </div>
     </AbsoluteFill>
   );

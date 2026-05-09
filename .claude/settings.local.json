@@ -15,7 +15,14 @@
       "WebFetch(domain:docs.agenticflow.ai)",
       "WebFetch(domain:community.latenode.com)",
       "WebFetch(domain:agentdeals.dev)",
-      "Bash(ls -la /Users/ababakreamat/Desktop/minicraft_parkour/*.ts /Users/ababakreamat/Desktop/minicraft_parkour/*.json)"
+      "Bash(ls -la /Users/ababakreamat/Desktop/minicraft_parkour/*.ts /Users/ababakreamat/Desktop/minicraft_parkour/*.json)",
+      "Bash(ffmpeg -version)",
+      "Bash(ffmpeg -f lavfi -i anullsrc=r=44100:cl=mono -t 0.2 -q:a 9 -acodec libmp3lame /Users/akil/Desktop/minicraft_parkour/public/assets/sfx/transition-pop.mp3 -y)",
+      "Bash(ffprobe /Users/akil/Desktop/minicraft_parkour/public/assets/sfx/transition-pop.mp3)",
+      "Bash(ffprobe -v error -select_streams v:0 -show_entries stream=width,height,bit_rate,codec_name,r_frame_rate -of default=noprint_wrappers=1 https://cmwmcjduaknzlhiazswp.supabase.co/storage/v1/object/public/Parkour_background_videos/background-001.mp4)",
+      "Bash(ffprobe -v error -select_streams v:0 -show_entries stream=width,height,bit_rate,codec_name -of default=noprint_wrappers=1 https://cmwmcjduaknzlhiazswp.supabase.co/storage/v1/object/public/Parkour_background_videos/__TRACKED_VAR__)",
+      "Bash(node *)",
+      "Bash(git add *)"
     ]
   },
   "outputStyle": "be-you"

@@ -5,6 +5,7 @@ const nextConfig: NextConfig = {
     "@remotion/bundler",
     "@remotion/renderer",
     "esbuild",
+    "googleapis",
   ],
 };
 

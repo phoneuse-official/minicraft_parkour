@@ -21,6 +21,8 @@ function contentTypeFor(filePath: string): string | null {
       return "video/mp4";
     case ".png":
       return "image/png";
+    case ".txt":
+      return "text/plain; charset=utf-8";
     case ".webp":
       return "image/webp";
     default:

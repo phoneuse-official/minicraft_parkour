@@ -217,7 +217,10 @@ export default function Home() {
       if (rewrite.kind === "rejected") {
         setRewriteState({
           kind: "error",
-          message: rewrite.bridgePlan.judgeReasoning,
+          message:
+            rewrite.bridgePlan?.judgeReasoning ??
+            rewrite.sourceQuality?.issues.join("; ") ??
+            rewrite.reason,
         });
         return;
       }
@@ -271,6 +274,7 @@ export default function Home() {
             postText: extractState.kind === "ready" ? extractState.post.postText : manualPost,
             variantId: variant.id,
             enableBroll: variant.enableBroll,
+            creativeMode: "standard",
           }),
         });
 
@@ -420,7 +424,10 @@ export default function Home() {
       if (rewrite.kind === "rejected") {
         setRewriteState({
           kind: "error",
-          message: rewrite.bridgePlan.judgeReasoning,
+          message:
+            rewrite.bridgePlan?.judgeReasoning ??
+            rewrite.sourceQuality?.issues.join("; ") ??
+            rewrite.reason,
         });
         return;
       }
@@ -528,6 +535,7 @@ export default function Home() {
             extractState.kind === "ready" ? extractState.post.sourceUrl : linkedinUrl,
           postText:
             extractState.kind === "ready" ? extractState.post.postText : manualPost,
+          creativeMode: "standard",
         }),
       });
       if (!res.ok || !res.body) {
@@ -655,10 +663,19 @@ export default function Home() {
       );
 
       try {
+        const variant = variantCards.find((card) => card.variant.id === variantId)?.variant;
         const res = await fetch("/api/render", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ companyId: selectedCompanyId, variantId }),
+          body: JSON.stringify({
+            companyId: selectedCompanyId,
+            variantId,
+            title: variant?.title,
+            keyword: variant?.keyword,
+            script: variant?.script,
+            caption: variant?.caption,
+            dmTemplate: variant?.dmTemplate,
+          }),
         });
 
         if (!res.ok || !res.body) {
@@ -737,7 +754,7 @@ export default function Home() {
         setActiveRenderVariantId(null);
       }
     },
-    [activeRenderVariantId, selectedCompanyId],
+    [activeRenderVariantId, selectedCompanyId, variantCards],
   );
 
   useEffect(() => {
@@ -761,6 +778,7 @@ export default function Home() {
         body: JSON.stringify({
           companyId: selectedCompanyId,
           variantId: SINGLE_PREVIEW_VARIANT_ID,
+          script,
         }),
       });
       if (!res.ok || !res.body) {
@@ -825,7 +843,7 @@ export default function Home() {
       const message = error instanceof Error ? error.message : String(error);
       setRenderState({ kind: "error", message });
     }
-  }, [selectedCompanyId, state]);
+  }, [script, selectedCompanyId, state]);
 
   const totalFrames = useMemo(() => {
     if (state.kind !== "ready") return 1;
@@ -923,7 +941,7 @@ export default function Home() {
                     selected ? "text-black/75" : "text-zinc-400"
                   }`}
                 >
-                  Peter asset: /public/assets/{company.assetFolder}/peter.jpg
+                  Peter asset URL: /assets/{company.assetFolder}/peter.{company.assetFolder === "luel" ? "png" : "jpg"}
                 </p>
               </button>
             );
@@ -950,7 +968,7 @@ export default function Home() {
               </span>
               <span>{activeCompany.name}</span>
               <span className="text-yellow-200/70">
-                Assets: /public/assets/{activeCompany.assetFolder}
+                Assets: /assets/{activeCompany.assetFolder}
               </span>
               <span className="text-yellow-200/70">
                 CTA: {activeCompany.discountCode}
@@ -1386,6 +1404,16 @@ export default function Home() {
                     Download MP4
                   </a>
                 )}
+                {renderState.kind === "rendered" && (
+                  <a
+                    key={`${renderState.at}-text`}
+                    href={`/api/render/file?companyId=${selectedCompanyId}&variantId=${SINGLE_PREVIEW_VARIANT_ID}&format=text&t=${renderState.at}`}
+                    download
+                    className="inline-flex items-center justify-center rounded-xl border border-zinc-700 bg-transparent px-5 py-2.5 text-sm font-bold text-zinc-200 transition hover:border-zinc-500 hover:bg-zinc-900"
+                  >
+                    Download caption/DM text
+                  </a>
+                )}
                 {state.kind !== "ready" && renderState.kind === "idle" && (
                   <span className="text-xs text-zinc-500">
                     Generate a preview first to enable rendering.
@@ -1447,6 +1475,7 @@ export default function Home() {
                 compositionHeight={1920}
                 inputProps={state.props}
                 controls
+                numberOfSharedAudioTags={20}
                 style={{ width: "100%", height: "100%" }}
               />
             ) : (
