@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { runDiscoveryScan } from "@/lib/discovery/scan";
+import { DiscoveryLockError, readLastSummary } from "@/lib/discovery/store";
 import type { DiscoveryPlatform } from "@/lib/discovery/types";
 
 export const runtime = "nodejs";
@@ -35,6 +36,14 @@ export async function POST(req: Request) {
     });
     return NextResponse.json(summary);
   } catch (error) {
+    if (error instanceof DiscoveryLockError) {
+      const lastSummary = await readLastSummary();
+      return NextResponse.json({
+        ...(lastSummary ?? {}),
+        locked: true,
+        error: "Discovery scan already in progress.",
+      });
+    }
     const message = error instanceof Error ? error.message : String(error);
     return NextResponse.json({ error: message }, { status: 500 });
   }

@@ -30,19 +30,19 @@ export const CharacterLayer: React.FC<{
   }
 
   const isPeter = speaker === "peter";
-  const baseScale = isPeter ? 1.2 : 0.8;
+  const baseScale = isPeter ? 1.08 : 0.92;
   const preset = characterPreset;
   const swapped = preset === "peter-right-stewie-left";
   const reactionCorner = preset === "reaction-corner";
   const activeSideLarge = preset === "active-side-large";
   const peterOnRight = swapped || activeSideLarge;
-  const stewieOnRight = !swapped;
+  const stewieOnRight = !(swapped || activeSideLarge);
   const onRight = isPeter ? peterOnRight : stewieOnRight;
   const characterScale =
     baseScale *
-    (reactionCorner ? 0.78 : activeSideLarge ? 0.98 : 0.94);
-  const sideOffsetPx = reactionCorner ? 34 : activeSideLarge ? 42 : 72;
-  const verticalOffsetPx = reactionCorner ? 42 : 58;
+    (reactionCorner ? 0.98 : activeSideLarge ? 1.08 : 1.02);
+  const sideOffsetPx = reactionCorner ? 16 : activeSideLarge ? 18 : 22;
+  const verticalOffsetPx = reactionCorner ? -8 : -10;
 
   // Keep character motion subtle. Large per-line springs read as stutter
   // because this layer lives inside each dialogue <Sequence>.
@@ -82,11 +82,11 @@ export const CharacterLayer: React.FC<{
           ...(onRight ? { right: sideOffsetPx } : { left: sideOffsetPx }),
           bottom: verticalOffsetPx,
           maxHeight: reactionCorner
-            ? isPeter ? "28%" : "32%"
-            : isPeter ? "36%" : "42%",
+            ? isPeter ? "34%" : "36%"
+            : isPeter ? "40%" : "41%",
           maxWidth: reactionCorner
-            ? isPeter ? "30%" : "34%"
-            : isPeter ? "38%" : "44%",
+            ? isPeter ? "40%" : "42%"
+            : isPeter ? "54%" : "46%",
           objectFit: "contain",
           transform: `translateY(${translateY + idleBob}px) scale(${characterScale})`,
           transformOrigin: onRight ? "bottom right" : "bottom left",

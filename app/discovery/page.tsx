@@ -36,6 +36,19 @@ type RenderWarning = {
   message: string;
 };
 
+type RenderFrameQa = {
+  qaScore: number;
+  bestCoverFrameId?: string;
+  bestCoverTimestampSec?: number;
+  issues: string[];
+  notes: string;
+  sampledFrames?: Array<{
+    frameId: string;
+    timestampSec: number;
+    url?: string;
+  }>;
+};
+
 type AutoProduceSummary = {
   startedAt: string;
   finishedAt: string;
@@ -89,9 +102,13 @@ type AutoProduceSummary = {
     publishNotes?: string[];
     renderFps?: number | null;
     renderWarnings?: RenderWarning[];
+    posterUrl?: string;
+    renderFrameQa?: RenderFrameQa;
     keyword?: string;
     scriptScore?: number;
     scriptIssues?: string[];
+    firstThreeSecondsScore?: number;
+    socialResponseScore?: number;
     viralPotentialScore?: number;
     viralCandidate?: boolean;
     visualBeats?: {
@@ -114,6 +131,10 @@ type AutoProduceSummary = {
       };
       maxVisualGapSeconds?: number;
       brollStyleWarnings?: string[];
+      openingVisualScore?: number;
+      openingVisualWarnings?: string[];
+      visualDiversityScore?: number;
+      visualDiversityWarnings?: string[];
     };
     captionCoverage?: {
       coveragePercent: number;
@@ -262,9 +283,13 @@ type RenderedVideoListItem = {
   publishNotes?: string[];
   renderFps?: number | null;
   renderWarnings?: RenderWarning[];
+  posterUrl?: string;
+  renderFrameQa?: RenderFrameQa;
   keyword?: string;
   scriptScore?: number;
   scriptIssues?: string[];
+  firstThreeSecondsScore?: number;
+  socialResponseScore?: number;
   viralPotentialScore?: number;
   viralCandidate?: boolean;
   visualBeats?: {
@@ -287,6 +312,10 @@ type RenderedVideoListItem = {
     };
     maxVisualGapSeconds?: number;
     brollStyleWarnings?: string[];
+    openingVisualScore?: number;
+    openingVisualWarnings?: string[];
+    visualDiversityScore?: number;
+    visualDiversityWarnings?: string[];
   };
   captionCoverage?: {
     coveragePercent: number;
@@ -537,19 +566,6 @@ function buildVariantCards(response: Extract<ViralRewriteResponse, { kind: "acce
     {
       variant: {
         id: `${runId}-variant-1`,
-        title: "Best script - no B-roll",
-        script: recommended?.script ?? "",
-        caption: recommended?.caption,
-        dmTemplate: recommended?.dmTemplate,
-        enableBroll: false,
-        recommended: true,
-      },
-      preview: { kind: "idle" },
-      render: { kind: "idle" },
-    },
-    {
-      variant: {
-        id: `${runId}-variant-2`,
         title: "Best script - with B-roll",
         script: recommended?.script ?? "",
         caption: recommended?.caption,
@@ -562,7 +578,7 @@ function buildVariantCards(response: Extract<ViralRewriteResponse, { kind: "acce
     },
     {
       variant: {
-        id: `${runId}-variant-3`,
+        id: `${runId}-variant-2`,
         title: alternates[0]?.title ?? "Alternate script A",
         script: alternates[0]?.script ?? recommended?.script ?? "",
         caption: alternates[0]?.caption ?? recommended?.caption,
@@ -574,11 +590,23 @@ function buildVariantCards(response: Extract<ViralRewriteResponse, { kind: "acce
     },
     {
       variant: {
-        id: `${runId}-variant-4`,
+        id: `${runId}-variant-3`,
         title: alternates[1]?.title ?? "Alternate script B",
         script: alternates[1]?.script ?? recommended?.script ?? "",
         caption: alternates[1]?.caption ?? recommended?.caption,
         dmTemplate: alternates[1]?.dmTemplate ?? recommended?.dmTemplate,
+        enableBroll: true,
+      },
+      preview: { kind: "idle" },
+      render: { kind: "idle" },
+    },
+    {
+      variant: {
+        id: `${runId}-variant-4`,
+        title: "Best script - backup B-roll",
+        script: recommended?.script ?? "",
+        caption: recommended?.caption,
+        dmTemplate: recommended?.dmTemplate,
         enableBroll: true,
       },
       preview: { kind: "idle" },
@@ -689,7 +717,7 @@ export default function DiscoveryPage() {
             postText: selectedEntry.candidate.text,
             variantId: variant.id,
             enableBroll: variant.enableBroll,
-            creativeMode: "standard",
+            creativeMode: "diverse",
           }),
         });
         if (!res.ok || !res.body) {
@@ -877,6 +905,8 @@ export default function DiscoveryPage() {
               fps?: number | null;
               warnings?: RenderWarning[];
               postTextUrl?: string;
+              posterUrl?: string;
+              renderFrameQa?: RenderFrameQa;
               visualStyle?: {
                 profileSlot?: number;
                 backgroundId?: string | null;
@@ -920,6 +950,8 @@ export default function DiscoveryPage() {
                 fps?: number | null;
                 warnings?: RenderWarning[];
                 postTextUrl?: string;
+                posterUrl?: string;
+                renderFrameQa?: RenderFrameQa;
                 visualStyle?: {
                   profileSlot?: number;
                   backgroundId?: string | null;
@@ -937,6 +969,8 @@ export default function DiscoveryPage() {
                 fps: done.fps,
                 warnings: done.warnings,
                 postTextUrl: done.postTextUrl,
+                posterUrl: done.posterUrl,
+                renderFrameQa: done.renderFrameQa,
                 visualStyle: done.visualStyle,
               };
             } else if (event === "error") {
@@ -961,6 +995,8 @@ export default function DiscoveryPage() {
             renderedAt: new Date(terminal.at).toISOString(),
             renderFps: terminal.fps ?? null,
             renderWarnings: terminal.warnings,
+            posterUrl: terminal.posterUrl,
+            renderFrameQa: terminal.renderFrameQa,
             profileSlot: terminal.visualStyle?.profileSlot,
             backgroundId: terminal.visualStyle?.backgroundId,
             creativeFingerprint: terminal.visualStyle?.creativeFingerprint,
@@ -990,6 +1026,8 @@ export default function DiscoveryPage() {
                 renderedTitle: renderedCard?.variant.title,
                 renderedCaption: renderedCard?.variant.caption,
                 renderedDmTemplate: renderedCard?.variant.dmTemplate,
+                posterUrl: terminal.posterUrl,
+                renderFrameQa: terminal.renderFrameQa,
                 profileSlot: terminal.visualStyle?.profileSlot,
                 backgroundId: terminal.visualStyle?.backgroundId,
                 creativeFingerprint: terminal.visualStyle?.creativeFingerprint,
@@ -1529,7 +1567,7 @@ export default function DiscoveryPage() {
                 onClick={() => void startDaily100()}
                 disabled={dailyJobBusy || dailyJobRunning}
                 className="h-10 rounded-full border border-sky-500 px-4 font-mono text-xs font-black uppercase tracking-[0.14em] text-sky-700 transition hover:bg-sky-50 disabled:opacity-50"
-                title="Production100: Quality B-roll and ready checks with fast draft rendering until 100 videos are produced."
+                title="Production100: compact 55-70s final renders with required B-roll and ready checks until 100 videos are produced."
               >
                 Daily100
               </button>
@@ -2149,6 +2187,16 @@ export default function DiscoveryPage() {
                             script {activeOutputVideo.scriptScore}
                           </span>
                         )}
+                        {typeof activeOutputVideo.firstThreeSecondsScore === "number" && (
+                          <span className="rounded border border-pink-500/30 bg-pink-500/10 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-pink-100">
+                            first3 {activeOutputVideo.firstThreeSecondsScore}
+                          </span>
+                        )}
+                        {typeof activeOutputVideo.socialResponseScore === "number" && (
+                          <span className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-sky-100">
+                            social {activeOutputVideo.socialResponseScore}
+                          </span>
+                        )}
                         {typeof activeOutputVideo.viralPotentialScore === "number" && (
                           <span
                             className={`rounded border px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] ${
@@ -2166,9 +2214,20 @@ export default function DiscoveryPage() {
                             {activeOutputVideo.visualBeats.fallbackCards > 0
                               ? ` · cards ${activeOutputVideo.visualBeats.fallbackCards}`
                               : ""}
+                            {typeof activeOutputVideo.visualBeats.openingVisualScore === "number"
+                              ? ` · open ${activeOutputVideo.visualBeats.openingVisualScore}`
+                              : ""}
+                            {typeof activeOutputVideo.visualBeats.visualDiversityScore === "number"
+                              ? ` · div ${activeOutputVideo.visualBeats.visualDiversityScore}`
+                              : ""}
                             {typeof activeOutputVideo.visualBeats.maxVisualGapSeconds === "number"
                               ? ` · gap ${Math.round(activeOutputVideo.visualBeats.maxVisualGapSeconds)}s`
                               : ""}
+                          </span>
+                        )}
+                        {activeOutputVideo.renderFrameQa && (
+                          <span className="rounded border border-violet-500/30 bg-violet-500/10 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-violet-100">
+                            qa {activeOutputVideo.renderFrameQa.qaScore}
                           </span>
                         )}
                         {activeOutputVideo.captionCoverage && (
@@ -2221,6 +2280,21 @@ export default function DiscoveryPage() {
                     {(activeOutputVideo.visualBeats?.brollStyleWarnings?.length ?? 0) > 0 && (
                       <div className="mt-2 rounded border border-yellow-500/30 bg-yellow-500/10 px-3 py-2 text-[11px] leading-4 text-yellow-100">
                         B-roll: {activeOutputVideo.visualBeats?.brollStyleWarnings?.slice(0, 3).join(" · ")}
+                      </div>
+                    )}
+                    {(activeOutputVideo.visualBeats?.openingVisualWarnings?.length ?? 0) > 0 && (
+                      <div className="mt-2 rounded border border-pink-500/30 bg-pink-500/10 px-3 py-2 text-[11px] leading-4 text-pink-100">
+                        Opening visual: {activeOutputVideo.visualBeats?.openingVisualWarnings?.slice(0, 3).join(" · ")}
+                      </div>
+                    )}
+                    {(activeOutputVideo.visualBeats?.visualDiversityWarnings?.length ?? 0) > 0 && (
+                      <div className="mt-2 rounded border border-fuchsia-500/30 bg-fuchsia-500/10 px-3 py-2 text-[11px] leading-4 text-fuchsia-100">
+                        Visual diversity: {activeOutputVideo.visualBeats?.visualDiversityWarnings?.slice(0, 3).join(" · ")}
+                      </div>
+                    )}
+                    {(activeOutputVideo.renderFrameQa?.issues.length ?? 0) > 0 && (
+                      <div className="mt-2 rounded border border-violet-500/30 bg-violet-500/10 px-3 py-2 text-[11px] leading-4 text-violet-100">
+                        Render QA: {activeOutputVideo.renderFrameQa?.issues.slice(0, 3).join(" · ")}
                       </div>
                     )}
                     {(activeOutputVideo.duplicateRisk?.reasons.length ?? 0) > 0 && (
@@ -2390,9 +2464,14 @@ export default function DiscoveryPage() {
                               : "fps unchecked"}
                             {item.keyword ? ` · ${item.keyword}` : ""}
                             {typeof item.scriptScore === "number" ? ` · script ${item.scriptScore}` : ""}
+                            {typeof item.firstThreeSecondsScore === "number" ? ` · first3 ${item.firstThreeSecondsScore}` : ""}
+                            {typeof item.socialResponseScore === "number" ? ` · social ${item.socialResponseScore}` : ""}
                             {typeof item.viralPotentialScore === "number" ? ` · viral ${item.viralPotentialScore}` : ""}
                             {item.visualBeats ? ` · visuals ${item.visualBeats.meaningfulVisualBeats ?? item.visualBeats.resolved}/${item.visualBeats.planned}` : ""}
                             {typeof item.visualBeats?.brollQualityScore === "number" ? ` · broll ${item.visualBeats.brollQualityScore}` : ""}
+                            {typeof item.visualBeats?.openingVisualScore === "number" ? ` · open ${item.visualBeats.openingVisualScore}` : ""}
+                            {typeof item.visualBeats?.visualDiversityScore === "number" ? ` · div ${item.visualBeats.visualDiversityScore}` : ""}
+                            {typeof item.renderFrameQa?.qaScore === "number" ? ` · qa ${item.renderFrameQa.qaScore}` : ""}
                             {typeof item.visualBeats?.maxVisualGapSeconds === "number" ? ` · gap ${Math.round(item.visualBeats.maxVisualGapSeconds)}s` : ""}
                             {item.publishingQueuedStatus === "requested" ? " · iPhone queued" : ""}
                             {item.captionCoverage ? ` · captions ${item.captionCoverage.coveragePercent}%` : ""}
@@ -2408,6 +2487,21 @@ export default function DiscoveryPage() {
                           {(item.visualBeats?.brollStyleWarnings?.length ?? 0) > 0 && (
                             <div className="mt-2 rounded border border-yellow-500/30 bg-yellow-500/10 px-2 py-1 text-[11px] leading-4 text-yellow-100">
                               B-roll: {item.visualBeats?.brollStyleWarnings?.slice(0, 3).join(" · ")}
+                            </div>
+                          )}
+                          {(item.visualBeats?.openingVisualWarnings?.length ?? 0) > 0 && (
+                            <div className="mt-2 rounded border border-pink-500/30 bg-pink-500/10 px-2 py-1 text-[11px] leading-4 text-pink-100">
+                              Opening visual: {item.visualBeats?.openingVisualWarnings?.slice(0, 3).join(" · ")}
+                            </div>
+                          )}
+                          {(item.visualBeats?.visualDiversityWarnings?.length ?? 0) > 0 && (
+                            <div className="mt-2 rounded border border-fuchsia-500/30 bg-fuchsia-500/10 px-2 py-1 text-[11px] leading-4 text-fuchsia-100">
+                              Visual diversity: {item.visualBeats?.visualDiversityWarnings?.slice(0, 3).join(" · ")}
+                            </div>
+                          )}
+                          {(item.renderFrameQa?.issues.length ?? 0) > 0 && (
+                            <div className="mt-2 rounded border border-violet-500/30 bg-violet-500/10 px-2 py-1 text-[11px] leading-4 text-violet-100">
+                              Render QA: {item.renderFrameQa?.issues.slice(0, 3).join(" · ")}
                             </div>
                           )}
                           {(item.scriptIssues?.length ?? 0) > 0 && (

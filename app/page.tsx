@@ -274,7 +274,7 @@ export default function Home() {
             postText: extractState.kind === "ready" ? extractState.post.postText : manualPost,
             variantId: variant.id,
             enableBroll: variant.enableBroll,
-            creativeMode: "standard",
+            creativeMode: "diverse",
           }),
         });
 
@@ -446,17 +446,6 @@ export default function Home() {
         {
           variant: {
             id: `${variantRunId}-variant-1`,
-            title: "Best script · no B-roll",
-            script: recommended.script,
-            enableBroll: false,
-            recommended: true,
-          },
-          preview: { kind: "idle" },
-          render: { kind: "idle" },
-        },
-        {
-          variant: {
-            id: `${variantRunId}-variant-2`,
             title: "Best script · with B-roll",
             script: recommended.script,
             enableBroll: true,
@@ -467,7 +456,7 @@ export default function Home() {
         },
         {
           variant: {
-            id: `${variantRunId}-variant-3`,
+            id: `${variantRunId}-variant-2`,
             title: alternates[0]?.title ?? "Alternate script A",
             script: alternates[0]?.script ?? recommended.script,
             enableBroll: true,
@@ -477,9 +466,19 @@ export default function Home() {
         },
         {
           variant: {
-            id: `${variantRunId}-variant-4`,
+            id: `${variantRunId}-variant-3`,
             title: alternates[1]?.title ?? "Alternate script B",
             script: alternates[1]?.script ?? recommended.script,
+            enableBroll: true,
+          },
+          preview: { kind: "idle" },
+          render: { kind: "idle" },
+        },
+        {
+          variant: {
+            id: `${variantRunId}-variant-4`,
+            title: "Best script · backup B-roll",
+            script: recommended.script,
             enableBroll: true,
           },
           preview: { kind: "idle" },
@@ -535,7 +534,7 @@ export default function Home() {
             extractState.kind === "ready" ? extractState.post.sourceUrl : linkedinUrl,
           postText:
             extractState.kind === "ready" ? extractState.post.postText : manualPost,
-          creativeMode: "standard",
+          creativeMode: "diverse",
         }),
       });
       if (!res.ok || !res.body) {

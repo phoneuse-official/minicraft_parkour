@@ -149,7 +149,7 @@ function classifySourceType(post: SocialSourcePost, text: string, urls: string[]
 
   if (
     /\b(i |i'm|i’m|i’ve|i've|my |me |got rejected|got ghosted|applied|offer|interviewed|recruiter told me|fired|laid off)\b/i.test(text) &&
-    /reddit\.com|linkedin\.com/.test(hosts)
+    /reddit\.com|linkedin\.com|x\.com|twitter\.com/.test(hosts)
   ) {
     return "personal_story";
   }
@@ -166,6 +166,30 @@ function classifySourceType(post: SocialSourcePost, text: string, urls: string[]
 
 function hasRemovedSourceMarker(value: string): boolean {
   return REMOVED_SOURCE_PATTERNS.some((pattern) => pattern.test(value));
+}
+
+function redditPostTextFromJson(value: string): string | null {
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (!Array.isArray(parsed)) return null;
+    const listing = parsed[0] as { data?: { children?: Array<{ data?: Record<string, unknown> }> } } | undefined;
+    const data = listing?.data?.children?.[0]?.data;
+    if (!data) return null;
+    const title = typeof data.title === "string" ? data.title : "";
+    const selftext = typeof data.selftext === "string" ? data.selftext : "";
+    const removedBy = typeof data.removed_by_category === "string" ? data.removed_by_category : "";
+    return [title, selftext, removedBy].filter(Boolean).join("\n");
+  } catch {
+    return null;
+  }
+}
+
+function fetchedSourceLooksRemoved(fetchUrl: string, responseText: string): boolean {
+  if (/reddit\.com\/.+\.json(?:$|\?)/i.test(fetchUrl)) {
+    const postText = redditPostTextFromJson(responseText);
+    return postText !== null ? hasRemovedSourceMarker(postText) : hasRemovedSourceMarker(responseText);
+  }
+  return hasRemovedSourceMarker(responseText);
 }
 
 async function fetchWithTimeout(url: string): Promise<{ status: number; text: string }> {
@@ -187,7 +211,29 @@ async function fetchWithTimeout(url: string): Promise<{ status: number; text: st
   }
 }
 
-async function sourceAccessibilityCheck(urls: string[]): Promise<{
+function isRetryableAccessError(message: string): boolean {
+  return /\b(aborted|aborterror|timeout|timed out|fetch failed|econnreset|econnrefused|socket|network|http 403|http 429)\b/i.test(message);
+}
+
+function canWeakVerifyFromSnippet(params: {
+  url: string;
+  text: string;
+  sourceType: SourceContentType;
+}): boolean {
+  const host = urlHost(params.url);
+  const isSocialSource =
+    host.endsWith("reddit.com") ||
+    host.endsWith("linkedin.com") ||
+    host.endsWith("x.com") ||
+    host.endsWith("twitter.com");
+  const wordCount = params.text.split(/\s+/).filter(Boolean).length;
+  return isSocialSource && params.sourceType !== "brand_review" && wordCount >= 20;
+}
+
+async function sourceAccessibilityCheck(urls: string[], params: {
+  text: string;
+  sourceType: SourceContentType;
+}): Promise<{
   issues: string[];
   warnings: string[];
   weakVerified: boolean;
@@ -220,7 +266,13 @@ async function sourceAccessibilityCheck(urls: string[]): Promise<{
           lastError = "response body too short to verify source content";
           continue;
         }
-        if (hasRemovedSourceMarker(response.text)) {
+        if (fetchedSourceLooksRemoved(fetchUrl, response.text)) {
+          if (canWeakVerifyFromSnippet({ url, text: params.text, sourceType: params.sourceType })) {
+            weakVerified = true;
+            warnings.push("source URL looked unavailable, but captured social post text is usable as weak verification");
+            sawReachable = true;
+            continue;
+          }
           issues.push("source URL content has been removed or is unavailable");
           sawReachable = true;
           break;
@@ -235,6 +287,12 @@ async function sourceAccessibilityCheck(urls: string[]): Promise<{
       if (hasMajorPublicationUrl([url])) {
         weakVerified = true;
         warnings.push(`trusted source URL could not be fetched directly; using search snippet as weak verification (${lastError})`);
+      } else if (
+        isRetryableAccessError(lastError) &&
+        canWeakVerifyFromSnippet({ url, text: params.text, sourceType: params.sourceType })
+      ) {
+        weakVerified = true;
+        warnings.push(`source URL fetch was transiently unavailable; using captured social post text as weak verification (${lastError})`);
       } else {
         issues.push(`source URL is not accessible for verification: ${lastError}`);
       }
@@ -263,7 +321,7 @@ export async function gradeSourceQuality(post: SocialSourcePost): Promise<Source
 
   let weakVerified = false;
   if (urls.length > 0) {
-    const accessibility = await sourceAccessibilityCheck(urls);
+    const accessibility = await sourceAccessibilityCheck(urls, { text, sourceType });
     issues.push(...accessibility.issues);
     warnings.push(...accessibility.warnings);
     weakVerified ||= accessibility.weakVerified;

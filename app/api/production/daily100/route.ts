@@ -1,5 +1,4 @@
 import { isCompanyId, type CompanyId } from "@/config/brand";
-import type { AutoProduceMode } from "@/lib/autoProduceClient";
 import {
   createDaily100Job,
   getLatestProductionJob,
@@ -14,14 +13,6 @@ export const maxDuration = 300;
 
 function parseCompany(value: unknown): CompanyId {
   return isCompanyId(value) ? value : "interviewcoder";
-}
-
-function parseProductionMode(value: unknown): AutoProduceMode {
-  return value === "quality" ? "quality" : "fast";
-}
-
-function parseRenderQuality(value: unknown): "draft" | "final" {
-  return value === "final" ? "final" : "draft";
 }
 
 function parsePositiveInt(value: unknown, fallback: number, max: number): number {
@@ -79,8 +70,8 @@ export async function POST(req: Request) {
 
   const job = createDaily100Job({
     companyId: parseCompany(body.companyId),
-    productionMode: parseProductionMode(body.productionMode),
-    renderQuality: parseRenderQuality(body.renderQuality),
+    productionMode: "quality",
+    renderQuality: "final",
     targetVideos: parsePositiveInt(body.targetVideos, 100, 150),
     batchSize: parsePositiveInt(body.batchSize, 5, 5),
     maxBatches: parsePositiveInt(body.maxBatches, 28, 80),

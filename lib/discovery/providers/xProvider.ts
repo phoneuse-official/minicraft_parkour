@@ -4,6 +4,7 @@ import { runApifyActor } from "@/lib/_node/apifyRunner";
 import type {
   CandidatePost,
   DiscoveryConfig,
+  DiscoveryProviderContext,
   DiscoveryProvider,
   ProviderScanResult,
 } from "../types";
@@ -200,6 +201,50 @@ function candidateFromApify(item: Record<string, unknown>, query: string): Candi
   };
 }
 
+async function appendApifyCandidates(params: {
+  query: string;
+  actorId: string;
+  context: DiscoveryProviderContext;
+  seenIds: Set<string>;
+  candidates: CandidatePost[];
+}): Promise<ProviderScanResult | null> {
+  if (!params.actorId || !process.env.APIFY_API_TOKEN) {
+    return {
+      provider: "x",
+      candidates: params.candidates,
+      errors: ["X_APIFY_ACTOR_ID or APIFY_API_TOKEN missing"],
+      rateLimited: false,
+      disabled: true,
+    };
+  }
+
+  const result = await runApifyActor({
+    actorId: params.actorId,
+    input: {
+      searchTerms: [params.query],
+      maxItems: Number(process.env.X_APIFY_MAX_ITEMS ?? 25),
+      sort: "Latest",
+      tweetLanguage: "en",
+    },
+    timeoutSec: Math.max(5, Math.floor((params.context.deadlineAt - Date.now()) / 1000)),
+  });
+
+  for (const item of result.items) {
+    const candidate = candidateFromApify(item, params.query);
+    if (
+      candidate &&
+      !candidate.flags.repost &&
+      !candidate.flags.reply &&
+      !params.seenIds.has(candidate.id)
+    ) {
+      params.candidates.push(candidate);
+      params.seenIds.add(candidate.id);
+    }
+  }
+
+  return null;
+}
+
 export const xProvider: DiscoveryProvider = {
   name: "x",
   async scan(config: DiscoveryConfig, context): Promise<ProviderScanResult> {
@@ -220,6 +265,7 @@ export const xProvider: DiscoveryProvider = {
     const seenIds = new Set(context.seenState.seenIds ?? []);
     const cursors = { ...(context.seenState.cursors ?? {}) };
     let rateLimited = false;
+    let officialCreditsDepleted = false;
     const queries = buildXSearchQueries(config);
 
     for (const query of queries) {
@@ -228,8 +274,24 @@ export const xProvider: DiscoveryProvider = {
         break;
       }
 
+      let triedApifyFallback = false;
       try {
         if (config.x.mode === "official") {
+          if (officialCreditsDepleted && process.env.APIFY_API_TOKEN) {
+            errors.push(`${query}: X API credits depleted; using Apify`);
+            const disabledResult = await appendApifyCandidates({
+              query,
+              actorId,
+              context,
+              seenIds,
+              candidates,
+            });
+            if (disabledResult) {
+              return disabledResult;
+            }
+            continue;
+          }
+
           if (!bearer) {
             return {
               provider: "x",
@@ -257,6 +319,29 @@ export const xProvider: DiscoveryProvider = {
             continue;
           }
           if (response.status === 402) {
+            officialCreditsDepleted = true;
+            if (process.env.APIFY_API_TOKEN) {
+              errors.push(`${query}: X API returned HTTP 402; falling back to Apify`);
+              triedApifyFallback = true;
+              try {
+                const disabledResult = await appendApifyCandidates({
+                  query,
+                  actorId,
+                  context,
+                  seenIds,
+                  candidates,
+                });
+                if (disabledResult) {
+                  return disabledResult;
+                }
+              } catch (fallbackError) {
+                const fallbackMessage =
+                  fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+                errors.push(`${query}: Apify fallback failed: ${fallbackMessage}`);
+              }
+              continue;
+            }
+
             return {
               provider: "x",
               candidates,
@@ -290,36 +375,43 @@ export const xProvider: DiscoveryProvider = {
             }
           }
         } else if (config.x.mode === "apify") {
-          if (!actorId || !process.env.APIFY_API_TOKEN) {
-            return {
-              provider: "x",
-              candidates,
-              errors: ["X_APIFY_ACTOR_ID or APIFY_API_TOKEN missing"],
-              rateLimited: false,
-              disabled: true,
-            };
-          }
-          const result = await runApifyActor({
+          const disabledResult = await appendApifyCandidates({
+            query,
             actorId,
-            input: {
-              searchTerms: [query],
-              maxItems: Number(process.env.X_APIFY_MAX_ITEMS ?? 25),
-              sort: "Latest",
-              tweetLanguage: "en",
-            },
-            timeoutSec: Math.max(5, Math.floor((context.deadlineAt - Date.now()) / 1000)),
+            context,
+            seenIds,
+            candidates,
           });
-          for (const item of result.items) {
-            const candidate = candidateFromApify(item, query);
-            if (candidate && !candidate.flags.repost && !candidate.flags.reply && !seenIds.has(candidate.id)) {
-              candidates.push(candidate);
-              seenIds.add(candidate.id);
-            }
+          if (disabledResult) {
+            return disabledResult;
           }
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        if (message.includes("HTTP 402")) {
+        if (message.includes("HTTP 402") && !triedApifyFallback) {
+          officialCreditsDepleted = true;
+          if (process.env.APIFY_API_TOKEN) {
+            errors.push(`${query}: X provider returned HTTP 402; falling back to Apify`);
+            triedApifyFallback = true;
+            try {
+              const disabledResult = await appendApifyCandidates({
+                query,
+                actorId,
+                context,
+                seenIds,
+                candidates,
+              });
+              if (disabledResult) {
+                return disabledResult;
+              }
+            } catch (fallbackError) {
+              const fallbackMessage =
+                fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+              errors.push(`${query}: Apify fallback failed: ${fallbackMessage}`);
+            }
+            continue;
+          }
+
           return {
             provider: "x",
             candidates,

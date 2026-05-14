@@ -42,6 +42,8 @@ import type {
   VideoPerformance,
 } from "./types";
 
+const DISCOVERY_LOCK_STALE_MS = 10 * 60 * 1000;
+
 export class DiscoveryLockError extends Error {
   constructor() {
     super("Discovery scan already in progress.");
@@ -113,7 +115,21 @@ export async function withDiscoveryLock<T>(fn: () => Promise<T>): Promise<T> {
     handle = await open(DISCOVERY_LOCK_PATH, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY);
     await handle.writeFile(JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }));
   } catch {
-    throw new DiscoveryLockError();
+    try {
+      const lockStat = await stat(DISCOVERY_LOCK_PATH);
+      if (Date.now() - lockStat.mtimeMs > DISCOVERY_LOCK_STALE_MS) {
+        await unlink(DISCOVERY_LOCK_PATH);
+        handle = await open(DISCOVERY_LOCK_PATH, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY);
+        await handle.writeFile(JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString(), recoveredStaleLock: true }));
+      } else {
+        throw new DiscoveryLockError();
+      }
+    } catch (error) {
+      if (error instanceof DiscoveryLockError) {
+        throw error;
+      }
+      throw new DiscoveryLockError();
+    }
   } finally {
     await handle?.close().catch(() => undefined);
   }

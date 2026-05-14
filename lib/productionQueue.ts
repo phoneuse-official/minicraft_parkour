@@ -343,10 +343,27 @@ export function createDaily100Job(options: {
   `).get();
   if (existing?.id) {
     recoverStalledRunningJobs();
-    return getProductionJob(String(existing.id))!;
+    const existingId = String(existing.id);
+    const timestamp = nowIso();
+    db.prepare(`
+      UPDATE production_jobs
+      SET production_mode = 'quality',
+          render_quality = 'final',
+          updated_at = ?,
+          last_message = 'Daily100 normalized to compact 55-70s final-quality required-B-roll mode.'
+      WHERE id = ?
+    `).run(timestamp, existingId);
+    appendEventSync(db, {
+      jobId: existingId,
+      stage: "job",
+      message: "Daily100 normalized to compact 55-70s final-quality required-B-roll mode.",
+    });
+    return getProductionJob(existingId)!;
   }
 
   const timestamp = nowIso();
+  const productionMode: AutoProduceMode = "quality";
+  const renderQuality = "final" as const;
   const targetVideos = clampInt(options.targetVideos, 100, 1, 150);
   const batchSize = clampInt(options.batchSize, 5, 1, 5);
   const maxBatches = clampInt(
@@ -368,15 +385,15 @@ export function createDaily100Job(options: {
     `).run(
       jobId,
       options.companyId,
-      options.productionMode,
-      options.renderQuality ?? "draft",
+      productionMode,
+      renderQuality,
       targetVideos,
       batchSize,
       maxBatches,
       boolToInt(options.scanFirst !== false),
       timestamp,
       timestamp,
-      "Daily100 job queued. Start `npm run workers` if workers are not already running.",
+      "Daily100 compact quality job queued for 55-70s videos with required B-roll and final renders. Start `npm run workers` if workers are not already running.",
     );
     enqueueTaskSync(db, {
       jobId,
@@ -388,7 +405,7 @@ export function createDaily100Job(options: {
     appendEventSync(db, {
       jobId,
       stage: "job",
-      message: `Daily100 queued. Target ${targetVideos} videos.`,
+      message: `Daily100 queued. Target ${targetVideos} compact 55-70s final-quality videos with required B-roll.`,
     });
     db.exec("COMMIT;");
   } catch (error) {
@@ -859,13 +876,18 @@ function recoverTransientFailuresForJob(db: SqliteDatabase, jobId: string): numb
     FROM production_tasks
     WHERE job_id = ?
       AND status = 'failed'
-      AND stage IN ('source', 'prepare', 'render')
+      AND stage IN ('source', 'script', 'prepare', 'render')
       AND (
         LOWER(COALESCE(error, '')) LIKE '%fetch failed%'
         OR LOWER(COALESCE(error, '')) LIKE '%econnreset%'
         OR LOWER(COALESCE(error, '')) LIKE '%econnrefused%'
         OR LOWER(COALESCE(error, '')) LIKE '%socket%'
         OR LOWER(COALESCE(error, '')) LIKE '%network%'
+        OR LOWER(COALESCE(error, '')) LIKE '%insufficient_quota%'
+        OR LOWER(COALESCE(error, '')) LIKE '%openai responses api failed (429)%'
+        OR LOWER(COALESCE(error, '')) LIKE '%terminated%'
+        OR LOWER(COALESCE(error, '')) LIKE '%aborted%'
+        OR LOWER(COALESCE(error, '')) LIKE '%sse stream ended%'
       )
   `).all(jobId);
 
@@ -875,6 +897,7 @@ function recoverTransientFailuresForJob(db: SqliteDatabase, jobId: string): numb
         attempts = 0,
         max_attempts = CASE
           WHEN stage = 'source' THEN MAX(max_attempts, 50)
+          WHEN stage = 'script' THEN MAX(max_attempts, 6)
           WHEN stage = 'render' THEN MAX(max_attempts, 12)
           ELSE MAX(max_attempts, 8)
         END,
@@ -886,13 +909,18 @@ function recoverTransientFailuresForJob(db: SqliteDatabase, jobId: string): numb
         error = NULL
     WHERE job_id = ?
       AND status = 'failed'
-      AND stage IN ('source', 'prepare', 'render')
+      AND stage IN ('source', 'script', 'prepare', 'render')
       AND (
         LOWER(COALESCE(error, '')) LIKE '%fetch failed%'
         OR LOWER(COALESCE(error, '')) LIKE '%econnreset%'
         OR LOWER(COALESCE(error, '')) LIKE '%econnrefused%'
         OR LOWER(COALESCE(error, '')) LIKE '%socket%'
         OR LOWER(COALESCE(error, '')) LIKE '%network%'
+        OR LOWER(COALESCE(error, '')) LIKE '%insufficient_quota%'
+        OR LOWER(COALESCE(error, '')) LIKE '%openai responses api failed (429)%'
+        OR LOWER(COALESCE(error, '')) LIKE '%terminated%'
+        OR LOWER(COALESCE(error, '')) LIKE '%aborted%'
+        OR LOWER(COALESCE(error, '')) LIKE '%sse stream ended%'
       )
   `).run(timestamp, timestamp, jobId);
 

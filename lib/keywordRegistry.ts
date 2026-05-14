@@ -24,6 +24,21 @@ const SEEDED_KEYWORDS = [
   "NVIDIA",
   "SWAP",
 ];
+const RESERVED_KEYWORDS = new Set([
+  "AND",
+  "ARE",
+  "BELOW",
+  "COMMENT",
+  "FOR",
+  "FROM",
+  "KEYWORD",
+  "REPLY",
+  "THE",
+  "THIS",
+  "WITH",
+  "YOU",
+  "YOUR",
+]);
 
 type KeywordRegistryFile = {
   version: 1;
@@ -39,7 +54,9 @@ type KeywordRegistryFile = {
 
 function normalizeKeyword(value: string | undefined | null): string | null {
   const keyword = value?.trim().toUpperCase();
-  return keyword && /^[A-Z0-9]{3,10}$/.test(keyword) ? keyword : null;
+  return keyword && /^[A-Z0-9]{3,10}$/.test(keyword) && !RESERVED_KEYWORDS.has(keyword)
+    ? keyword
+    : null;
 }
 
 function blankRegistry(): KeywordRegistryFile {
@@ -95,7 +112,9 @@ export function extractVariantKeyword(variant: Pick<ViralScriptVariant, "keyword
   return (
     normalizeKeyword(variant.keyword) ??
     normalizeKeyword(variant.cta?.match(/\bComment\s+([A-Z0-9]+)\s+below\b/)?.[1]) ??
-    normalizeKeyword(variant.script.match(/\bComment\s+([A-Z0-9]+)\s+below\b/)?.[1])
+    normalizeKeyword(variant.cta?.match(/\bReply\s+["“]?([A-Z0-9]+)["”]?\b/i)?.[1]) ??
+    normalizeKeyword(variant.script.match(/\bComment\s+([A-Z0-9]+)\s+below\b/i)?.[1]) ??
+    normalizeKeyword(variant.script.match(/\bReply\s+["“]?([A-Z0-9]+)["”]?\b/i)?.[1])
   );
 }
 
