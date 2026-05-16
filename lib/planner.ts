@@ -190,7 +190,7 @@ function isRetentionCriticalSegment(segment: PlannedSegment, index: number): boo
 
 function isProductBridgeSegment(segment: PlannedSegment): boolean {
   const text = segment.text.toLowerCase();
-  return /\b(interviewcoder|interview coder|luel|discount|code|dm you|comment\b|tool|system|assistant|live|real time|structure|marketplace|rights-cleared|training data)\b/i.test(text);
+  return /\b(interviewcoder|interview coder|luel|kled|discount|code|dm you|comment\b|tool|system|assistant|live|real time|structure|marketplace|rights-cleared|training data|camera roll|payout|upload photos)\b/i.test(text);
 }
 
 function compactVisualText(value: string, maxLength = 180): string {
@@ -206,7 +206,7 @@ function hasDataSignal(text: string): boolean {
 }
 
 function hasCompanySignal(text: string): boolean {
-  return /\b(google|openai|microsoft|amazon|meta|apple|nvidia|anthropic|claude|gemini|xai|tesla|linkedin|reddit|github|leetcode|hacker ?rank|coderpad|atlassian|databricks|salesforce|oracle|bloomberg|netflix|stripe|coinbase|uber|airbnb|interviewcoder|interview coder|cluely|luel|makeugc|gpt images?|nano banana|seedance|kling|sora|veo|capcut|filmora|pinterest|instagram|tiktok)\b/i.test(text);
+  return /\b(google|openai|microsoft|amazon|meta|apple|nvidia|anthropic|claude|gemini|xai|tesla|linkedin|reddit|github|leetcode|hacker ?rank|coderpad|atlassian|databricks|salesforce|oracle|bloomberg|netflix|stripe|coinbase|uber|airbnb|paypal|venmo|solana|interviewcoder|interview coder|cluely|luel|kled|makeugc|gpt images?|nano banana|seedance|kling|sora|veo|capcut|filmora|pinterest|instagram|tiktok)\b/i.test(text);
 }
 
 function hasScreenshotSignal(text: string): boolean {
@@ -690,6 +690,17 @@ export async function planSegments(
           "- Generated Luel visuals must look clean, editorial, and credible. No spammy money graphics, no neon doom, no psychedelic AI blobs, no fake website UI.",
           "- Best Luel visual anchors: phone camera roll, creator recording a dataset, hands holding a phone, microphone/voice recording, everyday walking/cooking footage, payout/bank-account moment, enterprise data buyer, and clean creator marketplace vibe.",
           "- Avoid Luel text boards, source receipt boards, chart cards, icon diagrams, fake product UI, and generic corporate slides. Prefer picture-first cutaways like the reference edit.",
+        ].join("\n")
+      : "",
+    company?.id === "kled"
+      ? [
+          "Kled-specific B-roll rules:",
+          "- Kled is a consumer side-hustle/camera-roll app. Visuals should feel phone-first, creator-side, and TikTok-native.",
+          "- Best Kled visual anchors: phone camera roll grid, PayPal/Venmo/bank payout notification, hand holding phone, item bought with payout, upload progress, food photos, vacation photos, activity videos, street-interview setup, creator reaction.",
+          "- If a line says 300 dollars, 1000 dollars, paid, payout, PayPal, Venmo, bank, or bought this for free, use payout proof or purchase proof visual treatment.",
+          "- If a line says normal photos, camera roll, food, activities, vacations, or daily life, use camera-roll/photo-grid or real-life creator visuals.",
+          "- Do not use text boards, source receipts, charts, enterprise diagrams, corporate data slides, doom visuals, or abstract AI pipeline visuals for Kled.",
+          "- Generated Kled visuals should be semi-realistic creator/TikTok scenes or clean Family-Guy-adjacent cartoon scenes. No psychedelic money explosion, no toxic gas, no adult implication, no fake Kled UI.",
         ].join("\n")
       : "",
     "",

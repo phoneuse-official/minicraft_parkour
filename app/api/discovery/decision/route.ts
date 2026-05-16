@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { getCompanyConfig } from "@/config/brand";
+import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
 import { fileExists, markDecision, withDiscoveryLock } from "@/lib/discovery/store";
 import { getGeneratedRenderPath } from "@/lib/generatedPaths";
 import { registerRenderedKeyword } from "@/lib/keywordRegistry";
@@ -75,7 +75,7 @@ export async function PATCH(req: Request) {
   const company = getCompanyConfig(body.companyId);
   if (!company) {
     return NextResponse.json(
-      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
+      { error: companyIdErrorMessage() },
       { status: 400 },
     );
   }

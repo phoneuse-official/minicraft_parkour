@@ -1,6 +1,6 @@
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
-import { getCompanyConfig } from "@/config/brand";
+import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
 import {
   getGeneratedRenderPath,
   getGeneratedRenderPostTextPath,
@@ -83,7 +83,7 @@ export async function GET(req: Request) {
   const company = getCompanyConfig(searchParams.get("companyId"));
   if (!company) {
     return Response.json(
-      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
+      { error: companyIdErrorMessage() },
       { status: 400 },
     );
   }

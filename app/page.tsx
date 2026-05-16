@@ -940,7 +940,7 @@ export default function Home() {
                     selected ? "text-black/75" : "text-zinc-400"
                   }`}
                 >
-                  Peter asset URL: /assets/{company.assetFolder}/peter.{company.assetFolder === "luel" ? "png" : "jpg"}
+                  Peter asset URL: /assets/{company.assetFolder}/peter.png, .webp, .jpg, or .jpeg
                 </p>
               </button>
             );

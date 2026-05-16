@@ -241,13 +241,19 @@ export async function countDailyUsage(kind: DiscoveryUsageLogLine["kind"]): Prom
 }
 
 export function defaultScores(): CandidateScores {
+  const zeroByCompany = Object.fromEntries(
+    Object.keys(COMPANY_CONFIGS).map((companyId) => [companyId, 0]),
+  ) as Record<CompanyId, number>;
+  const reasonByCompany = Object.fromEntries(
+    Object.keys(COMPANY_CONFIGS).map((companyId) => [companyId, ""]),
+  ) as Record<CompanyId, string>;
   return {
     engagementVelocity: 0,
     hookQuality: 0,
-    topicFit: { interviewcoder: 0, cluely: 0, luel: 0 },
-    bridgeable: { interviewcoder: 0, cluely: 0, luel: 0 },
-    compositeScore: { interviewcoder: 0, cluely: 0, luel: 0 },
-    reasons: { interviewcoder: "", cluely: "", luel: "" },
+    topicFit: { ...zeroByCompany },
+    bridgeable: { ...zeroByCompany },
+    compositeScore: { ...zeroByCompany },
+    reasons: { ...reasonByCompany },
   };
 }
 
@@ -308,11 +314,9 @@ export function mergeCandidates(
     byId.set(item.candidate.id, {
       candidate: item.candidate,
       scores: item.scores,
-      statusByCompany: {
-        interviewcoder: "new",
-        cluely: "new",
-        luel: "new",
-      },
+      statusByCompany: Object.fromEntries(
+        Object.keys(COMPANY_CONFIGS).map((companyId) => [companyId, "new"]),
+      ) as QueueEntry["statusByCompany"],
       scoredAt: now,
       updatedAt: now,
     });
@@ -320,16 +324,8 @@ export function mergeCandidates(
 
   const entries = expireQueueEntries(Array.from(byId.values()), freshnessHours)
     .sort((left, right) => {
-      const leftScore = Math.max(
-        left.scores.compositeScore.interviewcoder,
-        left.scores.compositeScore.cluely,
-        left.scores.compositeScore.luel,
-      );
-      const rightScore = Math.max(
-        right.scores.compositeScore.interviewcoder,
-        right.scores.compositeScore.cluely,
-        right.scores.compositeScore.luel,
-      );
+      const leftScore = Math.max(...Object.values(left.scores.compositeScore));
+      const rightScore = Math.max(...Object.values(right.scores.compositeScore));
       return rightScore - leftScore || right.updatedAt.localeCompare(left.updatedAt);
     })
     .slice(0, 500);

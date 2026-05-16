@@ -1,4 +1,9 @@
-type CompanyId = "interviewcoder" | "cluely" | "luel";
+import {
+  DEFAULT_COMPANY_ID,
+  isCompanyId,
+  type CompanyId,
+} from "../config/brand";
+
 type AutoProduceMode = "fast" | "quality";
 type RenderScope = "production" | "smoke";
 
@@ -21,10 +26,10 @@ function hasFlag(name: string): boolean {
 
 function companyArg(): CompanyId {
   const value = argValue("company");
-  if (value === "cluely" || value === "luel") {
+  if (isCompanyId(value)) {
     return value;
   }
-  return "interviewcoder";
+  return DEFAULT_COMPANY_ID;
 }
 
 function productionModeArg(): AutoProduceMode {

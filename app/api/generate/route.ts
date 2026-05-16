@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { getCompanyConfig } from "@/config/brand";
+import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
 import { BACKGROUND_VIDEOS, getBackgroundPublicUrl } from "@/config/backgroundVideos";
 import { selectRandomBackgroundVideo, selectStandardBackgroundVideo } from "@/lib/backgroundSelection";
 import { parseScript, ScriptParseError, normalizeForMatch } from "@/lib/parseScript";
@@ -699,7 +699,7 @@ export async function POST(req: Request) {
   const company = getCompanyConfig(body.companyId);
   if (!company) {
     return NextResponse.json(
-      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
+      { error: companyIdErrorMessage() },
       { status: 400 },
     );
   }
@@ -1039,7 +1039,7 @@ export async function POST(req: Request) {
           (segment.broll?.url ? cardKindFromUrl(segment.broll.url) === "reaction_card" : false),
         ).length;
         const entityVisualCount = resolvedBroll.filter((segment) =>
-          /\b(microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|luel|scale ai|hugging face|databricks|github|linkedin|sam altman|andrew ng|company|logo|news|posting|careers|dataset|training data)\b/i.test(
+          /\b(microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|luel|kled|paypal|venmo|scale ai|hugging face|databricks|github|linkedin|sam altman|andrew ng|company|logo|news|posting|careers|dataset|training data|camera roll|payout)\b/i.test(
             `${segment.broll?.title ?? ""} ${segment.broll?.query ?? ""}`,
           ),
         ).length;

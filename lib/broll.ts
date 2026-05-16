@@ -229,8 +229,18 @@ function encodeCardBroll(payload: CardBrollPayload): string {
 async function listBrandAssets(company: CompanyConfig): Promise<string[]> {
   try {
     const brandAssetsDir = path.join(ASSETS_DIR, company.assetFolder);
-    const characterImageFiles = new Set(
-      Object.values(CHARACTERS).map((character) => character.imageFile.toLowerCase()),
+  const characterImageFiles = new Set(
+      [
+        ...Object.values(CHARACTERS).map((character) => character.imageFile.toLowerCase()),
+        "peter.png",
+        "peter.webp",
+        "peter.jpg",
+        "peter.jpeg",
+        "stewie.png",
+        "stewie.webp",
+        "stewie.jpg",
+        "stewie.jpeg",
+      ],
     );
     const entries = await readdir(brandAssetsDir, { withFileTypes: true });
     return entries
@@ -254,6 +264,9 @@ function scoreBrandAsset(assetName: string, segment: PlannedSegment): number {
   let score = keywords.reduce((sum, keyword) => sum + (assetLower.includes(keyword) ? 1 : 0), 0);
   const semanticMatches: Array<[RegExp, RegExp, number]> = [
     [/luel-(logo|mark)/, /\bluel\b/, 5],
+    [/kled-(logo|mark)/, /\bkled\b/, 5],
+    [/camera|photo|roll|phone/, /\b(camera|camera roll|photos?|phone|upload|files?)\b/, 7],
+    [/paypal|venmo|bank|payout|paid|cash/, /\b(paypal|venmo|bank|payout|paid|cash|money|300|1000)\b/, 7],
     [/rights|license|cleared|copyright/, /\b(rights?|licensed?|license|cleared|copyright|lawsuit|permission|legal)\b/, 7],
     [/verified|contributor|creator|upload/, /\b(verified|contributors?|creators?|upload|earn|monetize|recording)\b/, 7],
     [/multimodal|video|audio|image|text/, /\b(multimodal|video|audio|image|text|domain-specific|dataset types?)\b/, 7],
@@ -542,8 +555,8 @@ async function resolveBrandBroll(
   if (assets.length === 0) {
     return null;
   }
-  if (company.id === "luel") {
-    // The Luel folder mostly contains explanatory SVG diagrams. Those read like
+  if (company.id === "luel" || company.id === "kled") {
+    // The Luel/Kled folders are character/product brand asset folders. Those read like
     // text/PPT B-roll, so production should prefer photo/GIF/generated cutaways.
     return null;
   }
@@ -714,7 +727,7 @@ function mentionsProductUiOrPricing(text: string, company: CompanyConfig): boole
   const lower = text.toLowerCase();
   const mentionsBrand =
     lower.includes(company.name.toLowerCase()) ||
-    /\b(interviewcoder|interview coder|cluely|luel ai|luel\.ai)\b/.test(lower);
+    /\b(interviewcoder|interview coder|cluely|luel ai|luel\.ai|kled ai|kled\.ai)\b/.test(lower);
   const pricingOrOffer =
     /\b(pricing table|choose plan|checkout|subscribe|subscription|basic plan|pro plan|premium plan|limited-time offer|plans?|monthly|per month)\b/.test(lower);
   const explicitProductUi =
@@ -1098,13 +1111,13 @@ function hasProcessSignal(text: string): boolean {
 }
 
 function hasCompanySignal(text: string): boolean {
-  return /\b(microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|luel|scale ai|hugging face|databricks|apple|tesla|salesforce|oracle|bloomberg|visa|bny|github|linkedin|leetcode|faang)\b/i.test(text);
+  return /\b(microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|luel|kled|paypal|venmo|solana|scale ai|hugging face|databricks|apple|tesla|salesforce|oracle|bloomberg|visa|bny|github|linkedin|leetcode|faang)\b/i.test(text);
 }
 
 function extractSourceReceiptLines(text: string, query: string): string[] {
   const source = `${text} ${query}`;
   const hasReceiptSignal =
-    /\b(github|repo|article|news|report|posting|posted|job posting|website|site|linkedin|glassdoor|reuters|bloomberg|axios|wsj|techcrunch|fortune|usatoday|usa today|microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|luel|scale ai|hugging face|databricks|dataset|training data|sam altman|andrew ng|jensen huang|satya nadella)\b/i.test(source);
+    /\b(github|repo|article|news|report|posting|posted|job posting|website|site|linkedin|glassdoor|reuters|bloomberg|axios|wsj|techcrunch|fortune|usatoday|usa today|microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|luel|kled|paypal|venmo|scale ai|hugging face|databricks|dataset|training data|sam altman|andrew ng|jensen huang|satya nadella)\b/i.test(source);
 
   if (!hasReceiptSignal) {
     return [];
@@ -1685,7 +1698,7 @@ function scoreLocalReactionAsset(queryText: string, asset: LocalReactionAsset): 
     [/\b(delulu|cope|copium|denial|fantasy|manifest|dream|believe|wishful)\b/i, ["copium", "side_eye"]],
     [/\b(npc|loop|automated|robotic|copy paste|same answer|same thing|repetitive)\b/i, ["npc_loop", "typing_panic"]],
     [/\b(drama|controversy|fight|watching|popcorn|messy|called out)\b/i, ["popcorn_drama", "comment_chaos"]],
-    [/\b(phone|camera roll|scroll|feed|creator|record|recording|video data|voice data|dataset|training data|contributor|luel)\b/i, ["doomscroll", "main_character", "empty_wallet", "receipt_leak"]],
+    [/\b(phone|camera roll|scroll|feed|creator|record|recording|video data|voice data|dataset|training data|contributor|luel|kled|photos?|upload)\b/i, ["doomscroll", "main_character", "empty_wallet", "receipt_leak"]],
   ];
 
   for (const [pattern, categories] of categoryBoosts) {
@@ -2079,11 +2092,16 @@ async function resolveGeneratedBroll(
     return null;
   }
 
-  try {
-    const syntheticPrompt = buildSyntheticBrollPrompt(segment, visualStyle);
-    const basePrompt = [
-      syntheticPrompt,
-      "Use balanced colors: realistic office neutrals with tasteful blues, greens, yellows, or pink accents. Keep the composition visually clear, grounded, and fully framed with safe margins. Main subjects must be complete and centered enough for vertical short-form display: no cropped faces, no cut-off heads, no cut-off hands, no cut-off bodies, and no cut-off key objects. Visuals may show generic unbranded blank phones, camera rolls without text, creators recording, microphones, blank laptops with abstract unreadable blocks, abstract reward moments without currency, everyday life footage, or Peter and Stewie reacting. Avoid text cards, source receipt boards, charts, graphs, icon boards, infographics, cash, currency, banknotes, keyboards with lettered keys, documents with writing, psychedelic backgrounds, hallucination visuals, poison gas vibes, toxic smoke, giant emoji characters, huge smiley faces, doom, horror, hell, gore, demonic imagery, nightmare expressions, and red/orange dominant palettes. Do not include real logos, brand offer graphics, product pricing tables, branded website screenshots, fake branded app screens, speech bubbles, captions, labels, letters, or numbers.",
+	  try {
+	    const syntheticPrompt = buildSyntheticBrollPrompt(segment, visualStyle);
+    const kledVisualInstruction =
+      company.id === "kled"
+        ? "For Kled, favor creator-side phone visuals: camera-roll grids with tiny unreadable thumbnails, hands holding a phone, generic payout notification shapes with no readable words or numbers, creator showing a purchase, food/activity/vacation thumbnails, or upload-progress motion implied with abstract blank UI blocks. Keep it clean, realistic, and side-hustle native."
+        : "";
+	    const basePrompt = [
+	      syntheticPrompt,
+      kledVisualInstruction,
+	      "Use balanced colors: realistic office neutrals with tasteful blues, greens, yellows, or pink accents. Keep the composition visually clear, grounded, and fully framed with safe margins. Main subjects must be complete and centered enough for vertical short-form display: no cropped faces, no cut-off heads, no cut-off hands, no cut-off bodies, and no cut-off key objects. Visuals may show generic unbranded blank phones, camera rolls without text, creators recording, microphones, blank laptops with abstract unreadable blocks, abstract reward moments without currency, everyday life footage, or Peter and Stewie reacting. Avoid text cards, source receipt boards, charts, graphs, icon boards, infographics, cash, currency, banknotes, keyboards with lettered keys, documents with writing, psychedelic backgrounds, hallucination visuals, poison gas vibes, toxic smoke, giant emoji characters, huge smiley faces, doom, horror, hell, gore, demonic imagery, nightmare expressions, and red/orange dominant palettes. Do not include real logos, brand offer graphics, product pricing tables, branded website screenshots, fake branded app screens, speech bubbles, captions, labels, letters, or numbers.",
       NO_TEXT_GENERATED_BROLL_INSTRUCTIONS,
     ].join(" ");
 

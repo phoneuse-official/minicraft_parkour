@@ -1,4 +1,4 @@
-export type CompanyId = "interviewcoder" | "cluely" | "luel";
+export type CompanyId = "interviewcoder" | "cluely" | "luel" | "kled";
 
 export type CompanyConfig = {
   id: CompanyId;
@@ -14,6 +14,8 @@ export type CompanyConfig = {
   productDescription: string;
   websiteUrl?: string;
   officialFacts?: string[];
+  clientAuthorizedClaims?: string[];
+  scriptFormatExamples?: string[];
   scriptGuardrails?: string[];
   contentAngles: string[];
   contentFocusInstruction: string;
@@ -287,6 +289,119 @@ Luel helps teams source AI training data through a marketplace and collection en
       "Stewie: The model gets trained. The data gets licensed. Try not to embarrass yourself.",
     ],
   },
+  kled: {
+    id: "kled",
+    name: "Kled",
+    mentionAliases: ["Kled", "Kled AI", "kled.ai"],
+    defaultAuthor: "Kled",
+    defaultCompany: "Kled",
+    defaultLinkedinUrl: "",
+    followHandle: "Kled Peter",
+    discountCode: "KLED",
+    assetFolder: "kled",
+    websiteUrl: "https://www.kled.ai",
+    voiceDescription:
+      "side-hustle native, payout-reveal driven, creator-friendly, phone-first, and slightly suspicious in a funny way",
+    productDescription:
+      "Kled is a human data marketplace for AI training where people can turn camera-roll photos, videos, files, and non-public content into paid training data for AI companies with consent. Kled supports uploads from phones and cloud storage and mentions fast payouts through PayPal, Venmo, and Solana.",
+    officialFacts: [
+      "Kled pays users for data.",
+      "Kled connects camera-roll and non-public content to AI companies with user consent.",
+      "Kled supports uploads from phones and cloud storage.",
+      "Kled mentions fast payouts via PayPal, Venmo, and Solana.",
+      "Kled positions itself as a human data marketplace for AI training.",
+      "Kled lets people upload photos, videos, files, and everyday camera-roll content.",
+    ],
+    clientAuthorizedClaims: [
+      "A Kled client-provided ad hook may say someone made 300 dollars in 2 minutes.",
+      "A Kled client-provided ad hook may say someone made 1000 dollars from normal camera-roll photos.",
+      "A Kled client-provided ad hook may show a PayPal or bank notification payout reveal.",
+      "A Kled client-provided ad hook may say someone got an item for free after uploading camera-roll photos.",
+      "Kled client-provided hooks may clarify that the photos are normal camera-roll photos, food, activities, vacations, and daily life.",
+    ],
+    scriptFormatExamples: [
+      "Payout reveal: lead with the number, show the PayPal or bank notification, then explain the upload.",
+      "Things I wish I knew sooner: normal camera-roll photos can become AI training data income.",
+      "I got this for free: show the item bought with payout, then reveal the upload mechanic.",
+      "Normal photos clarification: not those photos, normal camera-roll photos like food, activities, and vacations.",
+      "Street interview hook: ask what app pays people for camera-roll photos, then reveal Kled.",
+    ],
+    scriptGuardrails: [
+      "Kled is a client brand. Do not make scam, spam, guaranteed-income, adult, or get-rich-quick claims.",
+      "Do not imply guaranteed earnings, instant wealth, passive income, no work, secret cash, or a risk-free side hustle.",
+      "Do not invent earnings beyond the Kled client-authorized ad examples or verified proof in the source.",
+      "Do not turn the 'not those photos' joke into adult, sexual, OnlyFans, NSFW, or suggestive framing.",
+      "Do not imply Kled scrapes private data, bypasses consent, or sells stolen content.",
+      "Never mention InterviewCoder, Cluely, Luel, discounts, interview prep, or unrelated product language in Kled scripts.",
+      "Keep the frame consumer-side: camera roll, photos, videos, files, uploads, payout reveal, and AI training data.",
+    ],
+    contentAngles: [
+      "get paid for photos",
+      "camera roll income",
+      "AI training data side hustle",
+      "PayPal payout reveal",
+      "bank notification reveal",
+      "upload photos get paid",
+      "phone photos for AI training",
+      "normal camera-roll photos",
+      "things I wish I knew sooner",
+      "I got this for free",
+      "street interview side hustle",
+      "creator camera roll",
+    ],
+    contentFocusInstruction:
+      "Prefer consumer side-hustle hooks, payout reveals, phone camera-roll uploads, normal photos, activity/vacation/food content, and AI companies paying for human data over enterprise data procurement or generic AI news.",
+    bridgeLines: [
+      "So Kled is where my camera roll turns into paid AI training data",
+      "So Kled lets normal people upload normal photos and get paid when AI companies need them",
+      "So Kled is the marketplace between my phone and the AI labs begging for human data",
+      "So Kled is basically the side-hustle layer for photos, videos, and files I already have",
+    ],
+    productSolutionLines: [
+      "Exactly. Kled turns normal camera-roll content into data AI companies can pay for",
+      "Exactly. Kled lets you upload photos, videos, and files instead of letting platforms capture all the value",
+      "Exactly. Kled connects human data people already have with AI companies that need training samples",
+      "Exactly. Kled is the phone-first marketplace for getting paid when your content becomes useful training data",
+    ],
+    productHookLine:
+      "Kled turns normal camera-roll content into paid AI training data.",
+    engagementStrategy: [
+      "Open with a payout number or object proof first, then explain the upload mechanic.",
+      "Use creator-native phrasing: I wish I knew this sooner, I just got paid for my photos, and not the photos you are thinking of.",
+      "Make the hidden-discovery feeling strong: the viewer should feel their camera roll has unused value.",
+      "Keep the payoff practical: upload normal photos, videos, or files, then get paid through Kled when tasks match.",
+      "Use Kled as the clear app reveal, not a discount pitch or enterprise product explanation.",
+    ],
+    brollStrategy: [
+      "Prioritize phone camera roll grids, PayPal or bank payout notifications, hands holding a phone, upload progress, items bought with payout, food/activity/vacation photos, and creator reaction shots.",
+      "Use image-first, creator-side cutaways. No text boards, charts, source receipt cards, enterprise diagrams, corporate data slides, or doom visuals.",
+      "If a line uses 300 dollars or 1000 dollars, prefer proof-style phone notification, bank balance, Venmo/PayPal-style payout, or a creator showing the purchase.",
+      "For normal photos lines, show food, gym, walking, vacation, pet, commute, desk, and camera-roll thumbnails, not abstract AI concepts.",
+      "B-roll should feel like a TikTok side-hustle edit: quick, human, phone-first, and not corporate.",
+    ],
+    discountCtaText: "Comment KLED below. He'll DM you the camera-roll payout checklist.",
+    defaultScript: `Stewie: Peter, your camera roll might be worth more than your resume.
+Peter: Wait, my blurry lunch photos are valuable now?
+Stewie: Somehow, yes. AI companies need human photos, videos, files, and daily-life data that did not come from the public internet.
+Peter: So not weird photos. Just normal camera roll stuff?
+Stewie: Precisely. Kled connects that normal content to AI companies that pay for training data. Your phone is sitting on a paycheck.
+Peter: Bro, where do I upload the sandwich evidence?
+Stewie: Comment KLED below. He'll DM you the camera-roll payout checklist.`,
+    defaultManualPost: `Most people think their camera roll is just random clutter.
+
+AI companies need real human photos, videos, files, and everyday activity data for training.
+
+Kled helps people upload normal camera-roll content and get paid when AI companies need that kind of data.`,
+    integrationExample: [
+      "Stewie: Peter, someone said they got paid for normal camera-roll photos.",
+      "Peter: Wait, normal photos? Like food and vacation stuff?",
+      "Stewie: Yes, not the photos your tiny brain immediately imagined.",
+      "Peter: So the AI labs need my boring life now.",
+      "Stewie: Correct. Kled turns phone photos, videos, and files into training data AI companies can pay for.",
+      "Peter: My camera roll is sitting on a paycheck.",
+      "Stewie: Comment KLED below. He'll DM you the payout checklist. Try not to embarrass yourself.",
+    ],
+  },
 };
 
 function normalizeCompanyText(text: string): string {
@@ -302,6 +417,10 @@ export function isCompanyId(value: unknown): value is CompanyId {
 
 export function getCompanyConfig(value: unknown): CompanyConfig | null {
   return isCompanyId(value) ? COMPANY_CONFIGS[value] : null;
+}
+
+export function companyIdErrorMessage(): string {
+  return `\`companyId\` must be one of: ${Object.keys(COMPANY_CONFIGS).join(", ")}.`;
 }
 
 export function textMentionsCompany(

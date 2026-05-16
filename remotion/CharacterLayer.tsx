@@ -6,9 +6,20 @@ import {
   staticFile,
   useCurrentFrame,
 } from "remotion";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { getCharacter } from "@/config/characters";
 import type { CharacterPresetId } from "@/lib/types";
+
+function companyCharacterAssetCandidates(
+  speaker: string,
+  companyAssetFolder: string,
+  globalImageFile: string,
+): string[] {
+  const companyCandidates = ["png", "webp", "jpg", "jpeg"].map(
+    (extension) => `assets/${companyAssetFolder}/${speaker}.${extension}`,
+  );
+  return Array.from(new Set([...companyCandidates, `assets/${globalImageFile}`]));
+}
 
 /**
  * Bottom-center character cutout. Springs in from below at segment start.
@@ -21,9 +32,15 @@ export const CharacterLayer: React.FC<{
   characterPreset?: CharacterPresetId;
 }> = ({ speaker, companyAssetFolder, characterPreset = "peter-left-stewie-right" }) => {
   const frame = useCurrentFrame();
-  const [useBrowserAssetFallback, setUseBrowserAssetFallback] = useState(false);
+  const [assetCandidateState, setAssetCandidateState] = useState({ key: "", index: 0 });
 
   const character = getCharacter(speaker);
+  const assetCandidates = useMemo(
+    () => companyCharacterAssetCandidates(speaker, companyAssetFolder, character?.imageFile ?? "peter.jpg"),
+    [character?.imageFile, companyAssetFolder, speaker],
+  );
+  const assetKey = `${speaker}:${companyAssetFolder}:${character?.imageFile ?? ""}`;
+  const assetCandidateIndex = assetCandidateState.key === assetKey ? assetCandidateState.index : 0;
   if (!character) {
     // Graceful fallback — shouldn't happen if the API validated the speaker.
     return null;
@@ -54,13 +71,7 @@ export const CharacterLayer: React.FC<{
   const fadeIn = interpolate(frame, [0, 4], [0, 1], {
     extrapolateRight: "clamp",
   });
-  const imagePath =
-    speaker === "peter"
-      ? companyAssetFolder === "luel"
-        ? `assets/${companyAssetFolder}/peter.png`
-        : `assets/${companyAssetFolder}/peter.jpg`
-      : `assets/${character.imageFile}`;
-  const browserAssetPath = `/${imagePath}`;
+  const imagePath = assetCandidates[Math.min(assetCandidateIndex, assetCandidates.length - 1)];
 
   return (
     <AbsoluteFill
@@ -69,11 +80,14 @@ export const CharacterLayer: React.FC<{
       }}
     >
       <Img
-        src={useBrowserAssetFallback ? browserAssetPath : staticFile(imagePath)}
+        src={staticFile(imagePath)}
         onError={
-          useBrowserAssetFallback
+          assetCandidateIndex >= assetCandidates.length - 1
             ? undefined
-            : () => setUseBrowserAssetFallback(true)
+            : () => setAssetCandidateState({
+                key: assetKey,
+                index: Math.min(assetCandidateIndex + 1, assetCandidates.length - 1),
+              })
         }
         delayRenderTimeoutInMilliseconds={120000}
         delayRenderRetries={2}

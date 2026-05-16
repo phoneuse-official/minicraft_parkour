@@ -26,6 +26,17 @@ const DEFAULT_X_HANDLES: Record<CompanyId, string[]> = {
     "anthropicai",
     "runwayml",
   ],
+  kled: [
+    "kled_ai",
+    "KledAI",
+    "beermoneyglobal",
+    "sidehustle",
+    "PayPal",
+    "Venmo",
+    "OpenAI",
+    "AnthropicAI",
+    "scale_AI",
+  ],
 };
 
 const DEFAULT_LINKEDIN_TARGET_URLS: Record<CompanyId, string[]> = {
@@ -53,6 +64,12 @@ const DEFAULT_LINKEDIN_TARGET_URLS: Record<CompanyId, string[]> = {
     "https://www.linkedin.com/company/scale-ai",
     "https://www.linkedin.com/company/huggingface",
     "https://www.linkedin.com/company/databricks",
+  ],
+  kled: [
+    "https://www.linkedin.com/company/kled-ai",
+    "https://www.linkedin.com/company/scale-ai",
+    "https://www.linkedin.com/company/openai",
+    "https://www.linkedin.com/company/anthropicresearch",
   ],
 };
 
@@ -124,6 +141,19 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
         "Futurology",
         "videography",
       ],
+      kled: [
+        "beermoney",
+        "sidehustle",
+        "passive_income",
+        "WorkOnline",
+        "OnlineIncomeHustle",
+        "BeerMoneyGlobal",
+        "DataHoarder",
+        "artificial",
+        "ArtificialInteligence",
+        "photography",
+        "Flipping",
+      ],
     },
   },
   x: {
@@ -145,6 +175,10 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
       luel: mergeTargets(
         DEFAULT_X_HANDLES.luel,
         process.env.DISCOVERY_X_HANDLES_LUEL,
+      ),
+      kled: mergeTargets(
+        DEFAULT_X_HANDLES.kled,
+        process.env.DISCOVERY_X_HANDLES_KLED,
       ),
     },
     searchQueries: {
@@ -191,6 +225,17 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
         "AI copyright lawsuit training data",
         "data licensing generative AI",
       ],
+      kled: [
+        "get paid for photos",
+        "camera roll income",
+        "AI training data side hustle",
+        "PayPal payout app",
+        "side hustle apps",
+        "upload photos get paid",
+        "paid for data app",
+        "phone photos AI training data",
+        "camera roll side hustle",
+      ],
     },
     minEngagement: 5,
   },
@@ -208,6 +253,10 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
       luel: mergeTargets(
         DEFAULT_LINKEDIN_TARGET_URLS.luel,
         process.env.DISCOVERY_LINKEDIN_HANDLES_LUEL,
+      ),
+      kled: mergeTargets(
+        DEFAULT_LINKEDIN_TARGET_URLS.kled,
+        process.env.DISCOVERY_LINKEDIN_HANDLES_KLED,
       ),
     },
   },
@@ -249,6 +298,18 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
         "data labeling synthetic data limitations 2026",
         "enterprise AI data procurement training datasets",
         "creator data licensing AI marketplace",
+      ],
+      kled: [
+        "Kled app get paid for photos",
+        "Kled AI camera roll photos app",
+        "Kled human data marketplace app",
+        "Kled app store get paid for data",
+        "get paid for camera roll photos",
+        "AI training data side hustle app",
+        "PayPal payout photo upload app",
+        "side hustle apps upload photos get paid",
+        "paid data app camera roll AI training",
+        "make money from phone photos app",
       ],
     },
   },

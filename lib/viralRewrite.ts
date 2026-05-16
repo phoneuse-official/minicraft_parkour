@@ -782,6 +782,8 @@ function validateBrandFit(
     !brandBodyLines.some((line) =>
       (company.id === "luel"
         ? /(help|helps|source|sources|sourcing|curate|curated|rights|licensed|license|dataset|datasets|data|marketplace|contributors|creator|enterprise|verified|procurement|buy|earn)/
+        : company.id === "kled"
+          ? /(pay|paid|payout|upload|uploads|camera|photos?|videos?|files?|data|marketplace|ai companies|training|phone|paypal|venmo|bank|earn)/
         : /(use|using|helps|saves|stops|gives|keeps|answers|prompts|structures|real time|backup|tradeoffs|meetings|interviews|calls)/
       ).test(
         line.toLowerCase(),
@@ -799,6 +801,8 @@ function validateBrandFit(
     !bridgeWindow.some((line) =>
       (company.id === "luel"
         ? /(data|dataset|datasets|rights|licensed|license|curated|marketplace|contributors|creator|enterprise|sourcing|procurement|scraping|copyright|model|training)/
+        : company.id === "kled"
+          ? /(camera|photos?|videos?|files?|upload|payout|paypal|venmo|bank|paid|data|ai companies|training|phone|side hustle|normal photos?)/
         : /(help|helps|save|saves|stop|stops|answer|answers|structure|prompts|real time|live|call|calls|interview|interviews|meeting|meetings|edge|tradeoff|complexity|freeze|freezing|backup|brain)/
       ).test(
         line.toLowerCase(),
@@ -1045,6 +1049,8 @@ function buildPrompt(
   extraGuidance?: string,
 ): string {
   const luelShortMode = company.id === "luel";
+  const kledShortMode = company.id === "kled";
+  const shortClientMode = clientSevenSlotMode(company);
   const sourceDna = extractSourceDna(post);
   return [
     "You are turning a social post or technical source link into a short-form viral video script for a Minecraft parkour style video.",
@@ -1071,15 +1077,15 @@ function buildPrompt(
     "Peter should sound excited, exaggerated, and slightly dumb but confident.",
     "Stewie should sound sharp, skeptical, sarcastic, and witty.",
     "Every single script line must begin with either 'Peter:' or 'Stewie:'.",
-    luelShortMode
-      ? "Each Luel variant must contain exactly 7 total dialogue lines in the fixed Luel 7-slot structure."
+    shortClientMode
+      ? `Each ${company.name} variant must contain exactly 7 total dialogue lines in the fixed ${company.name} 7-slot structure.`
       : "Each variant must contain 9 to 12 total lines.",
     "Peter must speak at least 3 lines.",
     "Stewie must speak at least 3 lines.",
     "The first 2 lines must contain a strong scroll-stopping hook.",
     "Alternate speakers naturally so it feels like a conversation, not a monologue.",
-    luelShortMode
-      ? "Keep each Luel script 180 to 230 words, with 160 to 250 as the hard range."
+    shortClientMode
+      ? `Keep each ${company.name} script 180 to 230 words, with 160 to 250 as the hard range.`
       : "Keep each script 130 to 190 spoken words, with 120 to 220 as the hard range. Make every line earn its seconds.",
     "The viewer should instantly feel surprise, curiosity, tension, or strong opinion.",
     "Make it eye-catching, high-conflict, and impossible to ignore.",
@@ -1089,12 +1095,21 @@ function buildPrompt(
     company.officialFacts?.length
       ? `Official ${company.name} facts: ${company.officialFacts.join(" ")}`
       : "",
+    company.clientAuthorizedClaims?.length
+      ? `Client-authorized ${company.name} ad claims: ${company.clientAuthorizedClaims.join(" ")}`
+      : "",
     company.scriptGuardrails?.length
       ? `Client quality guardrails: ${company.scriptGuardrails.join(" ")}`
       : "",
-    luelShortMode ? luelAngleGuide() : "",
+    company.scriptFormatExamples?.length
+      ? `Client-approved ${company.name} script formats: ${company.scriptFormatExamples.join(" ")}`
+      : "",
+    clientAngleGuide(company),
     luelShortMode
       ? "For Luel, Slot 5 must name Luel and explain it as a marketplace where AI companies pay verified contributors for useful training data. Do not use discount language. Do not say 15 to 30 dollars per hour unless the source explicitly says it."
+      : "",
+    kledShortMode
+      ? "For Kled, Slot 5 must name Kled and explain it as the phone-first app where normal camera-roll photos, videos, or files can become paid AI training data. Use payout reveal or camera-roll language, not enterprise data-procurement language."
       : "",
     sourceDna.isWorkflowLike && company.id === "interviewcoder"
       ? `${company.name} should not hijack an unrelated workflow. Keep it as a soft outro resource or DM conversion path.`
@@ -1119,7 +1134,7 @@ function buildPrompt(
     `Strong solution examples: ${company.productSolutionLines.join(" | ")}`,
     "Do not bolt a generic CTA onto the end without teeing it up in the body of the script.",
     "Do not invent facts not grounded in the original post.",
-    luelShortMode
+    shortClientMode
       ? "Optimize for a client-safe 60 to 80 second vertical video."
       : "Optimize for retention in a 55-70 second vertical video.",
     "Avoid long corporate phrasing, soft intros, and generic advice language.",
@@ -1381,7 +1396,7 @@ type ScriptTextOptions = {
 };
 
 function hasInterviewScriptProvider(company: CompanyConfig): boolean {
-  if (company.id !== "interviewcoder" && company.id !== "luel") {
+  if (company.id !== "interviewcoder" && company.id !== "luel" && company.id !== "kled") {
     return false;
   }
   if (process.env.OPENAI_API_KEY) {
@@ -1485,6 +1500,8 @@ function stripBannedTtsSymbols(text: string): string {
     .replace(/\binterviewcoder\.(it|com|ai|io|net)\b/gi, "interviewcoder.co")
     .replace(/\bLuel\s+AI\b/g, "Luel")
     .replace(/\bluel\.(it|com|co|io|net|org)\b/gi, "luel.ai")
+    .replace(/\bKled\s+AI\b/g, "Kled")
+    .replace(/\bkled\.(it|com|co|io|net|org)\b/gi, "kled.ai")
     .replace(/[\[\]]/g, "")
     .replace(/—/g, ".")
     .replace(/–/g, ".")
@@ -1682,6 +1699,19 @@ function officialProductFacts(company: CompanyConfig): string[] {
 }
 
 function productPlacementRules(company: CompanyConfig): string[] {
+  if (company.id === "kled") {
+    return [
+      "[KLED CLIENT PLACEMENT]",
+      "This is client-grade Kled content. It should feel like a believable side-hustle reel, not a spammy money ad.",
+      "Kled should appear as the app reveal after the hook: normal camera-roll photos, videos, or files can become paid AI training data when companies need that data.",
+      "Allowed client-authorized hooks for Kled include 300 dollars in 2 minutes, 1000 dollars from normal camera-roll photos, and PayPal or bank payout reveal visuals.",
+      "Do not invent extra earnings, fake user testimonials, guarantees, or timelines beyond the allowed Kled examples or verified source proof.",
+      "Do not say get rich quick, guaranteed income, passive income, no work, secret cash, adult photos, OnlyFans, NSFW, stolen data, scraping, or private-data bypass.",
+      "Preferred video pattern: payout or item proof first, Peter asks if the photos are weird, Stewie clarifies normal camera-roll photos, Kled is the app reveal, CTA offers the payout checklist.",
+      `End with exactly this CTA when a Kled CTA is appropriate: "${company.discountCtaText}"`,
+    ];
+  }
+
   if (company.id === "luel") {
     return [
       "[LUEL CLIENT PLACEMENT]",
@@ -1742,8 +1772,45 @@ function luelAngleGuide(): string {
   ].join("\n");
 }
 
+function kledAngleGuide(): string {
+  return [
+    "[KLED ANGLE PRESETS]",
+    "Kled V1 is side-hustle and camera-roll content, not enterprise SaaS content. Use client-authorized payout hooks only for Kled.",
+    "Angle A PAYOUT REVEAL: Start with a payout number first, then reveal it came from normal camera-roll uploads. Use PayPal, Venmo, or bank-notification visual language. Keyword PAYOUT.",
+    "Angle B CAMERA ROLL: Hidden discovery angle. Normal food, vacation, activity, and daily-life photos can become AI training data. Punchline: Your phone is sitting on a paycheck. Keyword ROLL.",
+    "Angle C FREE ITEM: Show an item bought with the payout, then reveal uploading normal camera-roll photos as the mechanic. Keyword PAID.",
+    "Angle D NORMAL PHOTOS: Make the joke clear: not adult photos, normal camera-roll photos. Do not become sexual or suggestive. Keyword PHOTOS.",
+    "Angle E STREET INTERVIEW: Question-and-reveal style. Ask what app pays people for camera-roll photos, then reveal Kled. Keyword KLED.",
+    "Allowed Kled client claims: 300 dollars in 2 minutes, 1000 dollars from normal camera-roll photos, PayPal or bank notification payout reveal, got an item for free after uploading camera-roll photos.",
+    "Forbidden Kled framing: guaranteed earnings, get rich quick, passive income, no work, adult photos, NSFW, stolen data, private scraping, or fake testimonials outside the allowed client examples.",
+    "Kled keyword pool: KLED, PHOTOS, PAYOUT, CAMERA, UPLOAD, ROLL, SNAP, PAID. Pick a unique unused keyword from this pool when possible.",
+  ].join("\n");
+}
+
+function clientSevenSlotMode(company: CompanyConfig): boolean {
+  return company.id === "luel" || company.id === "kled";
+}
+
+function clientAngleGuide(company: CompanyConfig): string {
+  if (company.id === "luel") return luelAngleGuide();
+  if (company.id === "kled") return kledAngleGuide();
+  return "";
+}
+
+function clientKeywordInstruction(company: CompanyConfig): string {
+  if (company.id === "luel") {
+    return "For Luel, prefer keywords from this pool when unused: LUEL, DATA, ROLL, FEED, SLICE, TONGUE, NICHE.";
+  }
+  if (company.id === "kled") {
+    return "For Kled, prefer keywords from this pool when unused: KLED, PHOTOS, PAYOUT, CAMERA, UPLOAD, ROLL, SNAP, PAID.";
+  }
+  return "Prefer low-friction keywords people can type instantly: FREEZE, GHOST, LEVEL, JOBS, HIRE, CASH, TIER, AGENT, TOKEN, SKILL, LOOP, BROKEN.";
+}
+
 function buildInterviewWithPeterRules(company: CompanyConfig): string {
   const luelShortMode = company.id === "luel";
+  const kledShortMode = company.id === "kled";
+  const shortClientMode = clientSevenSlotMode(company);
   return [
     'You are the script writer for the "Interview with Peter" series.',
     "[SYSTEM RULES. DO NOT INCLUDE THIS SECTION IN OUTPUT]",
@@ -1754,8 +1821,12 @@ function buildInterviewWithPeterRules(company: CompanyConfig): string {
       : "Do not put raw domains in the spoken video script.",
     "Official product facts to use only when naturally relevant:",
     ...officialProductFacts(company).map((fact) => `- ${fact}`),
+    company.clientAuthorizedClaims?.length ? "Client-authorized ad claims allowed only for this client:" : "",
+    ...(company.clientAuthorizedClaims ?? []).map((claim) => `- ${claim}`),
     company.scriptGuardrails?.length ? "Client-specific guardrails:" : "",
     ...(company.scriptGuardrails ?? []).map((rule) => `- ${rule}`),
+    company.scriptFormatExamples?.length ? "Client script format examples:" : "",
+    ...(company.scriptFormatExamples ?? []).map((example) => `- ${example}`),
     "",
     "[CHARACTER LOCK]",
     "Peter is the victim, dim-witted, and slow on the uptake. He asks audience questions and reacts emotionally. He never explains complex concepts, never gives action advice, and never sounds smart.",
@@ -1775,30 +1846,33 @@ function buildInterviewWithPeterRules(company: CompanyConfig): string {
     'Peter only: "Bro" max 2 per script. Peter may use "Dude" or "Freakin" sparingly. Never use "HOLY CRAP".',
     "Never cross the libraries. Peter never says Stewie phrases. Stewie never says Peter phrases.",
     "",
-    luelShortMode ? luelAngleGuide() : "",
+    clientAngleGuide(company),
     "",
     "[TARGET LENGTH]",
-    luelShortMode
-      ? "For Luel, write 180 to 230 spoken English words. Absolute acceptable range is 160 to 250 words."
+    shortClientMode
+      ? `For ${company.name}, write 180 to 230 spoken English words. Absolute acceptable range is 160 to 250 words.`
       : "Write 130 to 190 spoken English words. This should land around 45 to 65 seconds with the app's current TTS cadence. Absolute acceptable range is 120 to 220 words.",
     "",
-    luelShortMode ? "[SCENE STRUCTURE, LUEL 7-SLOT]" : "[SCENE STRUCTURE, DEBATE LADDER]",
-    luelShortMode
-      ? "Write exactly 7 dialogue lines in this fixed order: 1 Stewie hook. 2 Peter confused reaction. 3 Stewie source and product-fact context. 4 Peter upgraded reaction. 5 Stewie names Luel and explains the marketplace. 6 Peter asks what to do. 7 Stewie CTA."
+    shortClientMode ? `[SCENE STRUCTURE, ${company.name.toUpperCase()} 7-SLOT]` : "[SCENE STRUCTURE, DEBATE LADDER]",
+    shortClientMode
+      ? `Write exactly 7 dialogue lines in this fixed order: 1 Stewie hook. 2 Peter confused reaction. 3 Stewie source and product-fact context. 4 Peter upgraded reaction. 5 Stewie names ${company.name} and explains the marketplace. 6 Peter asks what to do. 7 Stewie CTA.`
       : "Write 9 to 12 dialogue lines total. Do not use the old 7-line template or the old 15-line longform template.",
     "Every dialogue line should carry exactly one beat. If a line contains two ideas, split it or cut one.",
     "Stewie lines should be short, hard, and specific. Prefer 14 to 30 words. A 40-word Stewie line is usually a lecture and must be split or cut.",
     "Peter lines should be 6 to 18 words. He asks the dumb audience question, repeats the shocking detail, or panics about himself.",
-    luelShortMode
-      ? "Slot 5 must name Luel by product name and must include a 4 to 10 word punchline specific to the selected Luel angle."
+    shortClientMode
+      ? `Slot 5 must name ${company.name} by product name and must include a 4 to 10 word punchline specific to the selected ${company.name} angle.`
       : "The rhythm should feel like a debate, not a lecture: Stewie reveals one concrete fact, Peter interrupts, Stewie escalates, Peter reframes, Stewie exposes the playbook.",
-    luelShortMode
+    kledShortMode
+      ? "Slot 5 must name Kled by product name and explain it as a phone-first marketplace where normal photos, videos, files, or camera-roll content can become paid AI training data."
+      : "",
+    shortClientMode
       ? "Peter lines must still be 5+ words. Stewie is condescending. Peter is confused. No reassurance."
       : "Use this order: 1. Stewie hook. 2. Peter interruption. 3. Stewie source/data proof. 4. Peter disbelief. 5. Stewie contradiction. 6. Peter reframes it in plain language. 7. Stewie playbook/mechanism. 8. Peter self-applies. 9. Stewie consequence/action. 10. Peter asks where to see it. 11. Stewie CTA.",
-    luelShortMode ? "" : 'Line 6 should usually start like "Wait, so..." or "So basically..." and compress the whole thesis in dumb plain English.',
-    luelShortMode ? "" : "Stewie may speak more lines than Peter, but never let Stewie lecture for more than 45 words in one line.",
-    luelShortMode ? "" : "Peter should interrupt every 1 to 2 Stewie information blocks. At least 40 percent of dialogue lines should be Peter lines.",
-    luelShortMode ? "" : "Include at least one Peter reframing line that compresses the thesis in plain language, such as: That's not retirement. That's a soft layoff.",
+    shortClientMode ? "" : 'Line 6 should usually start like "Wait, so..." or "So basically..." and compress the whole thesis in dumb plain English.',
+    shortClientMode ? "" : "Stewie may speak more lines than Peter, but never let Stewie lecture for more than 45 words in one line.",
+    shortClientMode ? "" : "Peter should interrupt every 1 to 2 Stewie information blocks. At least 40 percent of dialogue lines should be Peter lines.",
+    shortClientMode ? "" : "Include at least one Peter reframing line that compresses the thesis in plain language, such as: That's not retirement. That's a soft layoff.",
     "Include at least one short provocative punchline of 4 to 10 words in a Stewie line. It must be topic-specific, not generic practice, structure, or freeze framing.",
     "If the script uses industry jargon like L5, L4, IC6, OE, URA, PIP, TC, SWE, or DSA, define it in plain English before the audience needs it.",
     "",
@@ -1839,9 +1913,7 @@ function buildInterviewWithPeterRules(company: CompanyConfig): string {
     "[CTA RULES]",
     'Use "He\'ll DM" in third person.',
     "KEYWORD must be one short, easy-to-comment ALL CAPS word, 3 to 8 letters, no numbers, no punctuation.",
-    luelShortMode
-      ? "For Luel, prefer keywords from this pool when unused: LUEL, DATA, ROLL, FEED, SLICE, TONGUE, NICHE."
-      : "Prefer low-friction keywords people can type instantly: FREEZE, GHOST, LEVEL, JOBS, HIRE, CASH, TIER, AGENT, TOKEN, SKILL, LOOP, BROKEN.",
+    clientKeywordInstruction(company),
     "Never use long keywords like BRAINFREEZE, INTERVIEW, REQUIREMENTS, BREAKDOWN, or anything over 8 letters.",
     "Deliverables must be 2 to 3 items, such as report, action plan, checklist, company list, or discount.",
     "For InterviewCoder, the final CTA must never only say He'll DM you the discount. It must pair the discount with a relevant resource, such as the live-round checklist, call-freeze plan, coding-screen playbook, or pressure checklist.",
@@ -1857,8 +1929,14 @@ function buildInterviewWithPeterRules(company: CompanyConfig): string {
     luelShortMode
       ? "Luel DM template must use a Luel version: dataset angle summary, what to record or what enterprises need, Luel as the marketplace, and https://www.luel.ai. No discount section."
       : "",
+    kledShortMode
+      ? "Kled DM template must use a Kled version: camera-roll payout angle, what kinds of normal photos/videos/files to upload, how Kled connects content to AI training demand, and https://www.kled.ai. No InterviewCoder, Cluely, Luel, discount, or guaranteed earnings language."
+      : "",
     luelShortMode
       ? "Self-review every Luel draft before returning: word count 160-250, exactly 7 lines, all Peter reactions 5+ words, hook has 2 concrete elements, slot 5 names Luel, slot 5 has angle-specific punchline, no reassurance, no abstract Peter, no em dash, no markdown, no fake earnings, CTA has 2 deliverables, keyword unique, no easy-money framing. If any fail, regenerate silently and return only the corrected version."
+      : "",
+    kledShortMode
+      ? "Self-review every Kled draft before returning: word count 160-250, exactly 7 lines, all Peter reactions 5+ words, hook has 2 concrete elements, Slot 5 names Kled, Slot 5 has a payout or camera-roll punchline, no reassurance, no abstract Peter, no em dash, no markdown, no invented earnings outside Kled authorized claims, no adult implication, no guaranteed earnings, CTA has 2 deliverables, keyword unique. If any fail, regenerate silently and return only the corrected version."
       : "",
     "[END SYSTEM RULES]",
   ].join("\n");
@@ -1873,6 +1951,7 @@ async function claudeCreativePlan(params: {
   sourceDna: SourceDna;
 }): Promise<ClaudeCreativePlan> {
   const luelShortMode = params.company.id === "luel";
+  const kledShortMode = params.company.id === "kled";
   const sourceDnaText = formatSourceDnaForPrompt(params.sourceDna);
   const prompt = [
     "Analyze this input for a short-form Peter and Stewie video.",
@@ -1896,12 +1975,17 @@ async function claudeCreativePlan(params: {
       : "",
     luelShortMode
       ? "Pick one short ALL CAPS keyword from the Luel pool when unused: LUEL, DATA, ROLL, FEED, SLICE, TONGUE, NICHE. It must be 3 to 8 letters, one word, no numbers, no punctuation."
+      : kledShortMode
+        ? "Pick one short ALL CAPS keyword from the Kled pool when unused: KLED, PHOTOS, PAYOUT, CAMERA, UPLOAD, ROLL, SNAP, PAID. It must be 3 to 8 letters, one word, no numbers, no punctuation."
       : "Pick one short ALL CAPS keyword that viewers can comment easily. It must be 3 to 8 letters, one word, no numbers, no punctuation. Prefer words like FREEZE, GHOST, LEVEL, JOBS, HIRE, CASH, TIER, AGENT, TOKEN, SKILL, LOOP, or BROKEN. Never pick long keywords like BRAINFREEZE or REQUIREMENTS.",
-    luelShortMode ? luelAngleGuide() : "",
+    clientAngleGuide(params.company),
     params.usedKeywords?.length ? `Used keywords that cannot be reused: ${params.usedKeywords.join(", ")}` : "",
     "Do not invent facts. If the source lacks a hard number, make dataPoints about concrete named entities or claims.",
     luelShortMode
       ? "For Luel, always set placementTier to C unless source quality is D or brand safety is unsafe. Use Angle E as the safe fallback when no stronger angle is supported."
+      : "",
+    kledShortMode
+      ? "For Kled, always set placementTier to C unless source quality is D or brand safety is unsafe. Prefer payout reveal, camera-roll income, or normal-photos angle. Use Kled client angle seeds when external source facts are thin."
       : "",
     "If the source has no hard number and no named entity, mark materialGrade D unless the personal story is unusually concrete.",
     "Use verified facts only. The hardFacts object is the boundary for numbers, named entities, time anchors, and source URLs.",
@@ -1943,6 +2027,7 @@ async function claudeHookPlan(params: {
   sourceDna: SourceDna;
 }): Promise<ClaudeHookPlan> {
   const luelShortMode = params.company.id === "luel";
+  const kledShortMode = params.company.id === "kled";
   const prompt = [
     buildInterviewWithPeterRules(params.company),
     "Generate 3 possible Stewie opening hooks for this plan.",
@@ -1962,6 +2047,8 @@ async function claudeHookPlan(params: {
     "Return only JSON with key hooks, each item: id, hook, angle, keyword.",
     luelShortMode
       ? "Each keyword must be one easy-to-comment ALL CAPS word from the Luel pool when unused: LUEL, DATA, ROLL, FEED, SLICE, TONGUE, NICHE."
+      : kledShortMode
+        ? "Each keyword must be one easy-to-comment ALL CAPS word from the Kled pool when unused: KLED, PHOTOS, PAYOUT, CAMERA, UPLOAD, ROLL, SNAP, PAID."
       : "Each keyword must be one easy-to-comment ALL CAPS word, 3 to 8 letters, no numbers or punctuation.",
     params.usedKeywords?.length ? `Used keywords that cannot be reused: ${params.usedKeywords.join(", ")}` : "",
     "Source DNA that must survive the hook:",
@@ -1997,12 +2084,14 @@ async function claudeDraftScripts(params: {
   sourceDna: SourceDna;
 }): Promise<ClaudeDraftResponse> {
   const luelShortMode = params.company.id === "luel";
+  const kledShortMode = params.company.id === "kled";
+  const shortClientMode = clientSevenSlotMode(params.company);
   const prompt = [
     buildInterviewWithPeterRules(params.company),
     buildClaudeStyleGuide(params.examples),
     "Write exactly 3 variants.",
-    luelShortMode
-      ? "Each variant must follow the Luel 7-slot structure with exactly 7 dialogue lines."
+    shortClientMode
+      ? `Each variant must follow the ${params.company.name} 7-slot structure with exactly 7 dialogue lines.`
       : "Each variant must follow the compact 55-70 second debate ladder in 9 to 12 dialogue lines.",
     "The script field must contain ONLY dialogue lines beginning with Stewie: or Peter:. No commentary and no tier labels inside the script.",
     "Use the viral reference formula: first second conflict, Peter dumb audience question, Stewie short proof, Peter disbelief, Stewie mechanism, Peter plain-English reframe, Stewie consequence or product bridge, CTA.",
@@ -2027,16 +2116,20 @@ async function claudeDraftScripts(params: {
     "Line 2 must be Peter's immediate dumb translation of the hook, not analysis.",
     luelShortMode
       ? "Line 5 must name Luel and explain it as a marketplace where AI companies pay verified contributors for useful video, audio, voice, or image data. Keep it factual, not spammy."
+      : kledShortMode
+        ? "Line 5 must name Kled and explain it as the app where normal camera-roll photos, videos, or files can become paid AI training data. Keep it believable, not spammy."
       : "Line 5 must be a memorable truth reveal, not product copy. For example: 'The modern coding interview is not a skill test. It is a pressure test.'",
     "Each variant must include script, caption, and DM template.",
     luelShortMode
       ? "The CTA keyword must be short and comment-friendly. Prefer the Luel pool when unused: LUEL, DATA, ROLL, FEED, SLICE, TONGUE, NICHE."
+      : kledShortMode
+        ? "The CTA keyword must be short and comment-friendly. Prefer the Kled pool when unused: KLED, PHOTOS, PAYOUT, CAMERA, UPLOAD, ROLL, SNAP, PAID."
       : "The CTA keyword must be short and comment-friendly: one ALL CAPS word, 3 to 8 letters. Use FREEZE instead of BRAINFREEZE, GHOST instead of GHOSTING, JOBS instead of REQUIREMENTS.",
     params.usedKeywords?.length ? `Used keywords that cannot be reused: ${params.usedKeywords.join(", ")}` : "",
-    luelShortMode
+    shortClientMode
       ? "Keep the script at 180 to 230 spoken words. Absolute acceptable range is 160 to 250."
       : "Keep the script at 130 to 190 spoken words for a 45 to 65 second target. Absolute acceptable range is 120 to 220.",
-    luelShortMode
+    shortClientMode
       ? "Use the short format to make one clean client-safe point. Do not add filler."
       : "Use the compact format to keep one source-backed argument, one Peter reframe, one payoff, and no repeated setup.",
     "Keep data as Arabic numerals. Write 145, 62, and 9 months, not one hundred forty five, sixty two, or nine months when they are data.",
@@ -2058,7 +2151,11 @@ async function claudeDraftScripts(params: {
     `For Tier C, a middle-third Stewie line must preview why ${params.company.name} is logically needed, but do not make it sound like an ad.`,
     "If you use internal jargon like L5, L4, IC6, OE, URA, PIP, TC, or DSA, define it briefly before relying on it.",
     "The punchline must match this episode's thesis. Example for leveling: One answer. Two brackets. Different paycheck.",
-    luelShortMode ? "Use placement tier C-Luel behavior: Luel is allowed in Slot 5 and CTA, but the story must still be source-grounded." : `Use placement tier ${params.plan.placementTier ?? "A"} from the creative plan.`,
+    luelShortMode
+      ? "Use placement tier C-Luel behavior: Luel is allowed in Slot 5 and CTA, but the story must still be source-grounded."
+      : kledShortMode
+        ? "Use placement tier C-Kled behavior: Kled is allowed in Slot 5 and CTA, but the story must still feel like a believable payout/camera-roll side-hustle, not a spam ad."
+        : `Use placement tier ${params.plan.placementTier ?? "A"} from the creative plan.`,
     params.company.id === "interviewcoder" && params.plan.placementTier === "A"
       ? "This exact plan is Tier A: the spoken script and caption must not say InterviewCoder, interviewpeter20, discount, or promo. Put the product path only in the DM."
       : "",
@@ -2077,9 +2174,15 @@ async function claudeDraftScripts(params: {
     luelShortMode
       ? "Luel product facts allowed by default: premium AI training data marketplace, rights-cleared datasets, verified contributors, custom collection campaigns, video/audio/image datasets, example 15 and 25 dollar tasks, 2 to 7 day payout, 24 to 48 hour acquisition after approval, 40+ countries. Do not say 15 to 30 dollars per hour unless the source explicitly says it."
       : "",
-    luelShortMode ? luelAngleGuide() : "",
+    kledShortMode
+      ? "Kled client-authorized claims allowed by default only for Kled: 300 dollars in 2 minutes, 1000 dollars from normal camera-roll photos, PayPal or bank payout reveal, got an item for free after uploading camera-roll photos. Do not invent any other earnings or promise guaranteed results."
+      : "",
+    clientAngleGuide(params.company),
     luelShortMode
       ? "Self-review checklist before returning: word count 160-250, exactly 7 lines, all Peter lines 5+ words, hook has 2 concrete elements, Slot 5 names Luel, Slot 5 has an angle-specific punchline, no fake earnings, no easy-money framing, CTA includes 2 deliverables relevant to the angle."
+      : "",
+    kledShortMode
+      ? "Self-review checklist before returning: word count 160-250, exactly 7 lines, all Peter lines 5+ words, hook has 2 concrete elements, Slot 5 names Kled, Slot 5 has a camera-roll or payout punchline, no adult implication, no guaranteed earnings, no get-rich-quick framing, CTA includes 2 relevant deliverables."
       : "",
     `Never use product-specific numbers unless they are listed in the official facts for ${params.company.name} or appear in the source. Never include raw domains or markdown links in the spoken script.`,
     "Return only JSON with key variants. Each variant must contain id, title, angle, hook, script, caption, dmTemplate, visualBeats.",
@@ -2120,10 +2223,12 @@ async function punchUpClaudeVariant(params: {
   sourceDna: SourceDna;
 }): Promise<ViralScriptVariant> {
   const luelShortMode = params.company.id === "luel";
+  const kledShortMode = params.company.id === "kled";
+  const shortClientMode = clientSevenSlotMode(params.company);
   const prompt = [
     buildInterviewWithPeterRules(params.company),
     "Rewrite this single variant to fix the judge issues.",
-    luelShortMode
+    shortClientMode
       ? "Keep exactly 7 dialogue lines. Target 180 to 230 spoken words, acceptable 160 to 250."
       : "Keep 9 to 12 dialogue lines. Target 130 to 190 spoken words, acceptable 120 to 220.",
     "Make the hook sharper, Peter dumber, Stewie more aristocratic and condescending, and the brand less hard-sell.",
@@ -2155,6 +2260,8 @@ async function punchUpClaudeVariant(params: {
     "If the product bridge feels sudden, add one pressure-arrival beat before the CTA: the call hits, camera turns on, coding screen appears, or interviewer starts asking.",
     luelShortMode
       ? "For Luel, Slot 5 must name Luel and explain the contributor-powered training-data marketplace without sounding like a get-rich ad."
+      : kledShortMode
+        ? "For Kled, Slot 5 must name Kled and explain the phone-first camera-roll payout marketplace without guaranteed-earning or adult-photo framing."
       : `If Tier C lacks product setup before the CTA, rewrite a middle-third Stewie line to preview why ${params.company.name} logically belongs without sounding like an ad.`,
     params.company.id === "interviewcoder" && params.plan.placementTier === "A"
       ? "Tier A repair: remove InterviewCoder, interviewpeter20, discount, and promo from the spoken script and caption. Keep them only in the DM."
@@ -2167,7 +2274,9 @@ async function punchUpClaudeVariant(params: {
     "If the script uses unexplained industry jargon, define it early in plain language.",
     "If the CTA keyword is longer than 8 letters, contains numbers, or is hard to type, replace it with a shorter topic word.",
     luelShortMode ? "For Luel, prefer an unused keyword from: LUEL, DATA, ROLL, FEED, SLICE, TONGUE, NICHE." : "",
+    kledShortMode ? "For Kled, prefer an unused keyword from: KLED, PHOTOS, PAYOUT, CAMERA, UPLOAD, ROLL, SNAP, PAID." : "",
     luelShortMode ? "Do not say 15 to 30 dollars per hour unless that exact range appears in the source." : "",
+    kledShortMode ? "Do not invent earnings beyond Kled's client-authorized hooks or verified source proof. Remove guaranteed, get-rich, adult, or passive-income framing." : "",
     params.usedKeywords?.length ? `Used keywords that cannot be reused: ${params.usedKeywords.join(", ")}` : "",
     "Source DNA that must survive the repair:",
     formatSourceDnaForPrompt(params.sourceDna),
@@ -2329,6 +2438,10 @@ const INTERVIEW_CTA_KEYWORD_POOL = [
   "PASS",
 ];
 
+const LUEL_CTA_KEYWORD_POOL = ["LUEL", "DATA", "ROLL", "FEED", "SLICE", "TONGUE", "NICHE"];
+
+const KLED_CTA_KEYWORD_POOL = ["KLED", "PHOTOS", "PAYOUT", "CAMERA", "UPLOAD", "ROLL", "SNAP", "PAID"];
+
 const CAPTION_HASHTAG_POOL = [
   "#jobsearch",
   "#techjobs",
@@ -2343,6 +2456,45 @@ const CAPTION_HASHTAG_POOL = [
   "#leetcode",
   "#resumetips",
 ];
+
+const LUEL_CAPTION_HASHTAG_POOL = [
+  "#aitraining",
+  "#datasets",
+  "#datamarketplace",
+  "#creatorbusiness",
+  "#aibusiness",
+  "#machinelearning",
+  "#datacollection",
+  "#creatorincome",
+  "#luel",
+  "#aitools",
+];
+
+const KLED_CAPTION_HASHTAG_POOL = [
+  "#sidehustle",
+  "#makemoneyonline",
+  "#cameraroll",
+  "#paidphotos",
+  "#aitraining",
+  "#paypal",
+  "#venmo",
+  "#kled",
+  "#creatorincome",
+  "#phonehacks",
+];
+
+function ctaKeywordPool(company: CompanyConfig): string[] {
+  if (company.id === "luel") return LUEL_CTA_KEYWORD_POOL;
+  if (company.id === "kled") return KLED_CTA_KEYWORD_POOL;
+  return INTERVIEW_CTA_KEYWORD_POOL;
+}
+
+function captionHashtagPool(company: CompanyConfig): string[] {
+  if (company.id === "luel") return LUEL_CAPTION_HASHTAG_POOL;
+  if (company.id === "kled") return KLED_CAPTION_HASHTAG_POOL;
+  return CAPTION_HASHTAG_POOL;
+}
+
 const RESERVED_CTA_KEYWORDS = new Set([
   "AND",
   "ARE",
@@ -2369,18 +2521,20 @@ function normalizeCtaKeywordCandidate(value: string | undefined | null): string 
 function chooseCtaKeyword(params: {
   variant: ViralScriptVariant;
   plan: ClaudeCreativePlan;
+  company: CompanyConfig;
   usedKeywords: string[];
   index: number;
 }): string {
   const used = new Set(params.usedKeywords.map((keyword) => keyword.toUpperCase()));
+  const pool = ctaKeywordPool(params.company);
   const candidates = [
     params.variant.keyword,
     extractVariantKeyword(params.variant),
     params.plan.keyword,
     ...params.variant.title.split(/\s+/),
     ...params.variant.angle.split(/\s+/),
-    ...INTERVIEW_CTA_KEYWORD_POOL.slice(params.index),
-    ...INTERVIEW_CTA_KEYWORD_POOL.slice(0, params.index),
+    ...pool.slice(params.index),
+    ...pool.slice(0, params.index),
   ];
   for (const candidate of candidates) {
     const keyword = normalizeCtaKeywordCandidate(candidate);
@@ -2411,6 +2565,9 @@ function ctaDeliverable(
   if (company.id === "luel") {
     return "the Luel checklist";
   }
+  if (company.id === "kled") {
+    return "the camera-roll payout checklist";
+  }
   if (company.id === "interviewcoder" && placementTier === "A") {
     return "the full breakdown";
   }
@@ -2435,6 +2592,9 @@ function defaultDmTemplate(company: CompanyConfig): string {
   }
   if (company.id === "luel") {
     return "Here's the dataset checklist for finding useful contributor data.";
+  }
+  if (company.id === "kled") {
+    return "Here's the camera-roll payout checklist for Kled.";
   }
   return "Here's the checklist from the video.";
 }
@@ -2488,7 +2648,7 @@ function sanitizeCaptionForCta(params: {
         .filter((tag) => !forbiddenTagTerms.some((term) => tag.includes(term))),
     ),
   );
-  for (const tag of CAPTION_HASHTAG_POOL) {
+  for (const tag of captionHashtagPool(params.company)) {
     if (tags.length >= 10) {
       break;
     }
@@ -2511,6 +2671,7 @@ function enforceVariantCta(params: {
   const keyword = chooseCtaKeyword({
     variant: params.variant,
     plan: params.plan,
+    company: params.company,
     usedKeywords: params.usedKeywords,
     index: params.index,
   });

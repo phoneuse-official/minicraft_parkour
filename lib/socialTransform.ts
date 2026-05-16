@@ -1,6 +1,6 @@
 import "server-only";
 
-import { getCompanyConfig } from "@/config/brand";
+import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
 import { planBridge } from "@/lib/bridgePlanner";
 import {
   DiscoveryLockError,
@@ -49,7 +49,7 @@ export function validateSocialTransformRequest(value: unknown): SocialTransformR
   }
   const company = getCompanyConfig(body.companyId);
   if (!company) {
-    throw new Error("`companyId` must be one of: interviewcoder, cluely, luel.");
+    throw new Error(companyIdErrorMessage());
   }
   return {
     companyId: company.id,
@@ -130,7 +130,7 @@ export async function transformSocialPost(
 ): Promise<ViralRewriteResponse> {
   const company = getCompanyConfig(request.companyId);
   if (!company) {
-    throw new Error("`companyId` must be one of: interviewcoder, cluely, luel.");
+    throw new Error(companyIdErrorMessage());
   }
 
   const sourceQuality = await gradeSourceQuality(request.post);

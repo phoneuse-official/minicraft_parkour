@@ -13,8 +13,7 @@ import {
   type ProductionStage,
   type ProductionTask,
 } from "@/lib/productionQueue";
-
-type CompanyId = "interviewcoder" | "cluely" | "luel";
+import type { CompanyId } from "@/config/brand";
 
 type QueueEntryDto = {
   candidate: {

@@ -111,7 +111,7 @@ export function rawVelocity(candidate: CandidatePost): number {
     const text = `${candidate.title ?? ""} ${candidate.text}`.toLowerCase();
     const hasNumber = /\b\d+(?:\.\d+)?\b|percent|billion|million|thousand/i.test(text);
     const hasNamedEntity =
-      /\b(meta|google|openai|anthropic|nvidia|salesforce|atlassian|microsoft|amazon|xai|purdue|stanford|mit|faang|linkedin|luel|scale ai|hugging face|databricks|andrew ng|jensen|sam altman|shrm|gallup|reuters|bloomberg|fortune|cnbc)\b/.test(text);
+      /\b(meta|google|openai|anthropic|nvidia|salesforce|atlassian|microsoft|amazon|xai|purdue|stanford|mit|faang|linkedin|luel|kled|paypal|venmo|scale ai|hugging face|databricks|andrew ng|jensen|sam altman|shrm|gallup|reuters|bloomberg|fortune|cnbc)\b/.test(text);
     return 8 + (hasNumber ? 8 : 0) + (hasNamedEntity ? 8 : 0);
   }
 
@@ -156,11 +156,11 @@ function heuristicScores(candidate: CandidatePost, velocity: number): CandidateS
   const scores = defaultScores();
   const brandSafety = assessBrandSafety(candidate);
   const internalWorkplaceOnly = isInternalWorkplaceOnlyInterviewCoderSource(text);
-  const hasNamedEntity = /\b(meta|google|openai|anthropic|nvidia|salesforce|atlassian|microsoft|amazon|xai|purdue|stanford|mit|faang|linkedin|luel|scale ai|hugging face|databricks|andrew ng|jensen|sam altman|benioff|shrm|gallup|reuters|bloomberg|fortune|cnbc|gartner|mckinsey)\b/.test(text);
+  const hasNamedEntity = /\b(meta|google|openai|anthropic|nvidia|salesforce|atlassian|microsoft|amazon|xai|purdue|stanford|mit|faang|linkedin|luel|kled|paypal|venmo|scale ai|hugging face|databricks|andrew ng|jensen|sam altman|benioff|shrm|gallup|reuters|bloomberg|fortune|cnbc|gartner|mckinsey)\b/.test(text);
   const hasNumber = /\b\d+(?:\.\d+)?\b|percent|billion|million|thousand/.test(text);
   const hasReportSignal = /\b(report|survey|study|index|data|research|analysis|forecast|2026|2025)\b/.test(text);
   const hasContradiction = /(laid off|layoff|fired|rejected|ghosted|hired|hiring|same week|but|while|instead|not google|zero offers|1000|thousand|billion|percent|salary|median|shortage|gap|decline|increase|surge|drop|doubled)/.test(text);
-  const hasLens = /(ai washing|tier|pre-sorted|agent|tokens|capital|unicorn|skills gap|job market|interview|leetcode|resume|salary progression|ghost job|ats|hiring funnel|coding assessment|training data|dataset|data marketplace|data licensing|rights-cleared|rights cleared|multimodal|synthetic data|creator data|data procurement)/.test(text);
+  const hasLens = /(ai washing|tier|pre-sorted|agent|tokens|capital|unicorn|skills gap|job market|interview|leetcode|resume|salary progression|ghost job|ats|hiring funnel|coding assessment|training data|dataset|data marketplace|data licensing|rights-cleared|rights cleared|multimodal|synthetic data|creator data|data procurement|camera roll|paid photos|get paid for photos|side hustle|payout|paypal|venmo|upload photos|photo app)/.test(text);
   const directFit = /(coding interview|technical interview|onsite|oa\b|online assessment|live coding|system design interview|leetcode|algorithm interview|coderpad|hackerrank|codesignal|edge cases?|complexity analysis|mock interview|undetectable|invisible overlay|screen share|screen-share|cheating|cheat|stealth)/.test(text);
   const hotNewsFit = /(openai|anthropic|google|meta|amazon|microsoft|nvidia|apple|tesla|xai|ai layoffs?|hiring freeze|visa|h1b|job market|software engineer|new grad|salary|faang|ai replacing|automation|tech hiring|startup|funding|ipo)/.test(text);
   const softFit = /(salary|hiring|layoff|skills|ai engineer|new grad|career|faang|software engineer|job market|resume|applications?|job search|offer|ghosted)/.test(text) || hotNewsFit;
@@ -229,9 +229,13 @@ function heuristicScores(candidate: CandidatePost, velocity: number): CandidateS
           ? /(call|meeting|interview|salary|negotia|prompt|answer|conversation|screen)/.test(text)
             ? 85
             : topicFit
-          : /(training data|dataset|datasets|data marketplace|data licensing|rights-cleared|rights cleared|multimodal|synthetic data|data labeling|labeling|annotation|creator data|video data|audio data|image data|data procurement|model training|copyright|data marketplace)/.test(text)
-            ? candidate.platform === "web" ? 92 : 85
-            : topicFit;
+          : company.id === "luel"
+            ? /(training data|dataset|datasets|data marketplace|data licensing|rights-cleared|rights cleared|multimodal|synthetic data|data labeling|labeling|annotation|creator data|video data|audio data|image data|data procurement|model training|copyright|data marketplace)/.test(text)
+              ? candidate.platform === "web" ? 92 : 85
+              : topicFit
+            : /(kled|camera roll|paid photos|get paid for photos|photo upload|upload photos|payout|paypal|venmo|bank notification|side hustle apps?|make money from photos|phone photos|ai training data side hustle|paid for data)/.test(text)
+              ? candidate.platform === "web" ? 92 : 88
+              : topicFit;
     scores.topicFit[company.id] =
       company.id === "interviewcoder" && internalWorkplaceOnly
         ? Math.min(topicFit, 18)

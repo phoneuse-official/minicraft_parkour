@@ -6,7 +6,7 @@ import { copyFile, mkdir, readFile, readdir, stat } from "node:fs/promises";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
 import { BACKGROUND_VIDEOS } from "@/config/backgroundVideos";
-import { getCompanyConfig } from "@/config/brand";
+import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
 import { openaiVisionStructuredOutput } from "@/lib/openai";
 import { repairFrameCaptionTimelines } from "@/lib/toFrameSegments";
 import {
@@ -583,12 +583,27 @@ function assetUrlToParts(url: string | undefined | null): string[] | null {
     .filter(Boolean);
 }
 
+const CHARACTER_ASSET_CANDIDATES = [
+  "peter.png",
+  "peter.webp",
+  "peter.jpg",
+  "peter.jpeg",
+  "stewie.png",
+  "stewie.webp",
+  "stewie.jpg",
+  "stewie.jpeg",
+];
+
+function isOptionalCharacterAssetParts(parts: string[]): boolean {
+  const filename = parts.at(-1)?.toLowerCase();
+  return Boolean(filename && CHARACTER_ASSET_CANDIDATES.includes(filename));
+}
+
 function collectReferencedPublicAssets(props: MainCompositionInputProps): string[][] {
   const assets: string[][] = [["stewie.png"], [...OPENING_FRAME_ASSET_PARTS]];
-  assets.push([
-    props.companyAssetFolder,
-    props.companyAssetFolder === "luel" ? "peter.png" : "peter.jpg",
-  ]);
+  for (const filename of CHARACTER_ASSET_CANDIDATES) {
+    assets.push([filename], [props.companyAssetFolder, filename]);
+  }
 
   for (const segment of props.segments) {
     for (const broll of segment.brolls?.length ? segment.brolls : segment.broll ? [segment.broll] : []) {
@@ -642,7 +657,14 @@ async function syncReferencedPublicAssets(
   for (const parts of collectReferencedPublicAssets(props)) {
     const source = path.join(srcAssetsDir, ...parts);
     const destination = path.join(dstAssetsDir, ...parts);
-    await stat(source);
+    try {
+      await stat(source);
+    } catch (error) {
+      if (isOptionalCharacterAssetParts(parts)) {
+        continue;
+      }
+      throw error;
+    }
     await mkdir(path.dirname(destination), { recursive: true });
     await copyFile(source, destination);
   }
@@ -658,7 +680,7 @@ export async function POST(req: Request) {
   const company = getCompanyConfig(body.companyId);
   if (!company) {
     return Response.json(
-      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
+      { error: companyIdErrorMessage() },
       { status: 400 },
     );
   }

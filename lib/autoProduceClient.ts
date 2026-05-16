@@ -13,8 +13,8 @@ import { enqueueReadyRenderedVideos } from "@/lib/iphonePublishing";
 import { gradeSourceQuality } from "@/lib/sourceQuality";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import type { GenerateResponse } from "@/lib/types";
+import type { CompanyId } from "@/config/brand";
 
-type CompanyId = "interviewcoder" | "cluely" | "luel";
 export type AutoProduceMode = "fast" | "quality";
 type RenderFailureKind = "recoverable" | "unrecoverable";
 type RenderFailureReason =
@@ -776,6 +776,20 @@ function evaluateVariantPublishability(
   ) {
     return "Publishability gate: Luel output sounds spammy or legally unsafe.";
   }
+  if (
+    companyId === "kled" &&
+    /\b(guaranteed payout|guaranteed income|get rich|get rich quick|easy money|passive income|no work|secret cash|instant cash|adult photos|onlyfans|nsfw|stolen data|stolen content|scrape private data|private data bypass)\b/.test(
+      allText,
+    )
+  ) {
+    return "Publishability gate: Kled output sounds spammy, adult-coded, or legally unsafe.";
+  }
+  if (
+    companyId === "kled" &&
+    /\b(interviewcoder|interview coder|cluely|luel|interviewpeter20|cluelypeter20|discount code)\b/.test(allText)
+  ) {
+    return "Publishability gate: Kled output leaked another client brand or discount language.";
+  }
 
   const tier = variant.placementTier ?? entry.scores.placementTier;
   const videoMentionsProduct =
@@ -869,16 +883,28 @@ function scoreRenderedPublishability(
     score -= 15;
     notes.push("source is not clearly tied to the AI data supply chain");
   }
+  if (
+    companyId === "kled" &&
+    !/\b(kled|camera roll|photos?|videos?|files?|upload|payout|paypal|venmo|bank|paid|phone|side hustle|ai training data|data marketplace|normal photos?)\b/.test(
+      `${source}\n${script}\n${dm}`,
+    )
+  ) {
+    score -= 15;
+    notes.push("source is not clearly tied to Kled camera-roll payout content");
+  }
 
   const hasProductPath =
     companyId === "luel"
       ? /\b(luel|rights-cleared|dataset checklist|training data marketplace|https:\/\/www\.luel\.ai)\b/.test(dm) ||
         /\b(luel|rights-cleared|dataset marketplace|training data marketplace)\b/.test(script)
+      : companyId === "kled"
+        ? /\b(kled|camera-roll payout|camera roll payout|paid photos|photo upload|https:\/\/www\.kled\.ai)\b/.test(dm) ||
+          /\b(kled|camera roll|paid photos|payout|upload photos)\b/.test(script)
       : /\b(interviewcoder|interview coder|interviewpeter20|discount)\b/.test(dm) ||
         /\b(interviewcoder|interview coder|interviewpeter20|discount)\b/.test(script);
   if (!hasProductPath) {
     score -= 10;
-    notes.push(`no ${companyId === "luel" ? "Luel" : "InterviewCoder"} conversion path`);
+    notes.push(`no ${companyId === "luel" ? "Luel" : companyId === "kled" ? "Kled" : "InterviewCoder"} conversion path`);
   }
 
   const publishScore = Math.max(0, Math.min(100, Math.round(score)));
