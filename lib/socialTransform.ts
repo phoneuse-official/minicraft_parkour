@@ -1,6 +1,6 @@
 import "server-only";
 
-import { getCompanyConfig } from "@/config/brand";
+import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
 import { planBridge } from "@/lib/bridgePlanner";
 import {
   DiscoveryLockError,
@@ -18,6 +18,9 @@ import type {
   ViralRewriteResponse,
 } from "@/lib/types";
 import type { CompanyId } from "@/config/brand";
+
+const QUEUE_PERSIST_LOCK_RETRIES = 3;
+const QUEUE_PERSIST_RETRY_DELAY_MS = 350;
 
 export type SocialTransformRequest = {
   companyId: CompanyId;
@@ -46,7 +49,7 @@ export function validateSocialTransformRequest(value: unknown): SocialTransformR
   }
   const company = getCompanyConfig(body.companyId);
   if (!company) {
-    throw new Error("`companyId` must be one of: interviewcoder, cluely, luel.");
+    throw new Error(companyIdErrorMessage());
   }
   return {
     companyId: company.id,
@@ -60,6 +63,10 @@ export function validateSocialTransformRequest(value: unknown): SocialTransformR
   };
 }
 
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function persistTransformResult(
   request: SocialTransformRequest,
   response: ViralRewriteAcceptedResponse | ViralRewriteRejectedResponse,
@@ -68,36 +75,53 @@ async function persistTransformResult(
     return;
   }
 
-  await withDiscoveryLock(async () => {
-    const entries = await readQueue();
-    const entry = entries.find((item) => item.candidate.id === request.candidateId);
-    if (!entry) {
+  for (let attempt = 0; attempt <= QUEUE_PERSIST_LOCK_RETRIES; attempt++) {
+    try {
+      await withDiscoveryLock(async () => {
+        const entries = await readQueue();
+        const entry = entries.find((item) => item.candidate.id === request.candidateId);
+        if (!entry) {
+          return;
+        }
+
+        if (response.bridgePlan) {
+          entry.bridgePlans = {
+            ...(entry.bridgePlans ?? {}),
+            [request.companyId]: response.bridgePlan,
+          };
+        }
+        entry.updatedAt = new Date().toISOString();
+
+        if (response.kind === "rejected") {
+          entry.statusByCompany[request.companyId] = "bridge-rejected";
+        } else {
+          entry.generatedVariantIds = {
+            ...(entry.generatedVariantIds ?? {}),
+            [request.companyId]: response.variants.map((variant) => variant.id),
+          };
+          const current = entry.statusByCompany[request.companyId];
+          if (current !== "rendered" && current !== "published") {
+            entry.statusByCompany[request.companyId] = "generated";
+          }
+        }
+
+        await writeQueueAtomic(entries);
+      });
+      return;
+    } catch (error) {
+      if (!(error instanceof DiscoveryLockError)) {
+        throw error;
+      }
+      if (attempt < QUEUE_PERSIST_LOCK_RETRIES) {
+        await sleep(QUEUE_PERSIST_RETRY_DELAY_MS * (attempt + 1));
+        continue;
+      }
+      console.warn(
+        `[socialTransform] Skipped queue persistence for ${request.candidateId}: discovery lock stayed busy.`,
+      );
       return;
     }
-
-    if (response.bridgePlan) {
-      entry.bridgePlans = {
-        ...(entry.bridgePlans ?? {}),
-        [request.companyId]: response.bridgePlan,
-      };
-    }
-    entry.updatedAt = new Date().toISOString();
-
-    if (response.kind === "rejected") {
-      entry.statusByCompany[request.companyId] = "bridge-rejected";
-    } else {
-      entry.generatedVariantIds = {
-        ...(entry.generatedVariantIds ?? {}),
-        [request.companyId]: response.variants.map((variant) => variant.id),
-      };
-      const current = entry.statusByCompany[request.companyId];
-      if (current !== "rendered" && current !== "published") {
-        entry.statusByCompany[request.companyId] = "generated";
-      }
-    }
-
-    await writeQueueAtomic(entries);
-  });
+  }
 }
 
 export async function transformSocialPost(
@@ -106,7 +130,7 @@ export async function transformSocialPost(
 ): Promise<ViralRewriteResponse> {
   const company = getCompanyConfig(request.companyId);
   if (!company) {
-    throw new Error("`companyId` must be one of: interviewcoder, cluely, luel.");
+    throw new Error(companyIdErrorMessage());
   }
 
   const sourceQuality = await gradeSourceQuality(request.post);

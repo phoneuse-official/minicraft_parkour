@@ -99,6 +99,7 @@ export default function PerformancePage() {
               <option value="interviewcoder">InterviewCoder</option>
               <option value="cluely">Cluely</option>
               <option value="luel">Luel</option>
+              <option value="kled">Kled</option>
             </select>
             <select className="rounded-xl bg-zinc-950 px-3 py-2" value={draft.publishedTo} onChange={(event) => setDraft({ ...draft, publishedTo: event.target.value as VideoPerformance["publishedTo"] })}>
               <option value="tiktok">TikTok</option>

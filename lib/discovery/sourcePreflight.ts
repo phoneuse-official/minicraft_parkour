@@ -37,6 +37,7 @@ const TRUSTED_WEAK_HOSTS = [
   "mckinsey.com",
   "levels.fyi",
   "luel.ai",
+  "kled.ai",
 ];
 
 const KNOWN_ENTITY_PATTERN =

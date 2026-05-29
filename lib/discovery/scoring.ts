@@ -2,6 +2,7 @@ import "server-only";
 
 import type { CompanyId } from "@/config/brand";
 import { COMPANY_CONFIGS } from "@/config/brand";
+import { xaiStructuredOutput } from "@/lib/_node/xaiClient";
 import { openaiStructuredOutput } from "@/lib/openai";
 import { appendUsage, countDailyUsage, defaultScores, readBaselines } from "./store";
 import type { CandidatePost, CandidateScores, DiscoveryConfig } from "./types";
@@ -49,6 +50,39 @@ const scoreSchema = {
   },
 } satisfies Record<string, unknown>;
 
+async function scoreStructuredOutput<T>(options: {
+  schemaName: string;
+  schema: Record<string, unknown>;
+  model?: string;
+  maxOutputTokens?: number;
+  temperature?: number;
+  prompt: string;
+}): Promise<T> {
+  if (process.env.OPENAI_API_KEY) {
+    try {
+      return await openaiStructuredOutput<T>(options);
+    } catch (error) {
+      if (!process.env.XAI_API_KEY) {
+        throw error;
+      }
+      console.warn(
+        "[discovery/scoring] OpenAI structured output failed; falling back to xAI:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+  if (!process.env.XAI_API_KEY) {
+    return openaiStructuredOutput<T>(options);
+  }
+  return xaiStructuredOutput<T>({
+    schemaName: options.schemaName,
+    schema: options.schema,
+    maxOutputTokens: options.maxOutputTokens,
+    temperature: options.temperature,
+    prompt: options.prompt,
+  });
+}
+
 function metric(value: number | null): number {
   return value ?? 0;
 }
@@ -58,25 +92,15 @@ export function assessBrandSafety(candidate: Pick<CandidatePost, "title" | "text
   reason: string;
 } {
   const text = `${candidate.title ?? ""} ${candidate.text}`.toLowerCase();
-  const namesProduct =
-    /\b(interview coder|interviewcoder|cluely|luel|luel ai|luel\.ai|final round ai|finalround ai|finalroundai)\b/.test(text);
-  const makesDetectionClaim =
-    /\b(detectable|detected|undetectable|detection|caught|flagged|banned|proof|exposed|scam|cheat|cheating)\b/.test(text);
-  const strongNegative =
-    /\b(100 percent|100%|always|easily|proof|psa|scam|fake|exposed|do not use|don't use|caught|banned)\b/.test(text);
+  const namesInterviewCoder = /\b(interview coder|interviewcoder)\b/.test(text);
+  const negativeInterviewCoderClaim =
+    /\b(detectable|detected|caught|flagged|banned|scam|fake|exposed|do not use|don't use|unsafe|doesn't work|does not work|got people caught)\b/.test(text);
 
-  if (namesProduct && makesDetectionClaim && strongNegative) {
+  if (namesInterviewCoder && negativeInterviewCoderClaim) {
     return {
       brandSafety: "review",
       reason:
-        "Negative product/detectability claim needs human review or evidence-backed rebuttal before production.",
-    };
-  }
-  if (namesProduct && makesDetectionClaim) {
-    return {
-      brandSafety: "review",
-      reason:
-        "Product detectability claim should not be auto-produced without a verified response angle.",
+        "Negative InterviewCoder claim needs human review before auto production.",
     };
   }
   return { brandSafety: "safe", reason: "No obvious brand-risk claim detected." };
@@ -87,7 +111,7 @@ export function rawVelocity(candidate: CandidatePost): number {
     const text = `${candidate.title ?? ""} ${candidate.text}`.toLowerCase();
     const hasNumber = /\b\d+(?:\.\d+)?\b|percent|billion|million|thousand/i.test(text);
     const hasNamedEntity =
-      /\b(meta|google|openai|anthropic|nvidia|salesforce|atlassian|microsoft|amazon|xai|purdue|stanford|mit|faang|linkedin|luel|scale ai|hugging face|databricks|andrew ng|jensen|sam altman|shrm|gallup|reuters|bloomberg|fortune|cnbc)\b/.test(text);
+      /\b(meta|google|openai|anthropic|nvidia|salesforce|atlassian|microsoft|amazon|xai|purdue|stanford|mit|faang|linkedin|luel|kled|paypal|venmo|scale ai|hugging face|databricks|andrew ng|jensen|sam altman|shrm|gallup|reuters|bloomberg|fortune|cnbc)\b/.test(text);
     return 8 + (hasNumber ? 8 : 0) + (hasNamedEntity ? 8 : 0);
   }
 
@@ -131,14 +155,18 @@ function heuristicScores(candidate: CandidatePost, velocity: number): CandidateS
   const text = `${candidate.title ?? ""} ${candidate.text}`.toLowerCase();
   const scores = defaultScores();
   const brandSafety = assessBrandSafety(candidate);
-  const hasNamedEntity = /\b(meta|google|openai|anthropic|nvidia|salesforce|atlassian|microsoft|amazon|xai|purdue|stanford|mit|faang|linkedin|luel|scale ai|hugging face|databricks|andrew ng|jensen|sam altman|benioff|shrm|gallup|reuters|bloomberg|fortune|cnbc|gartner|mckinsey)\b/.test(text);
+  const internalWorkplaceOnly = isInternalWorkplaceOnlyInterviewCoderSource(text);
+  const hasNamedEntity = /\b(meta|google|openai|anthropic|nvidia|salesforce|atlassian|microsoft|amazon|xai|purdue|stanford|mit|faang|linkedin|luel|kled|paypal|venmo|scale ai|hugging face|databricks|andrew ng|jensen|sam altman|benioff|shrm|gallup|reuters|bloomberg|fortune|cnbc|gartner|mckinsey)\b/.test(text);
   const hasNumber = /\b\d+(?:\.\d+)?\b|percent|billion|million|thousand/.test(text);
   const hasReportSignal = /\b(report|survey|study|index|data|research|analysis|forecast|2026|2025)\b/.test(text);
   const hasContradiction = /(laid off|layoff|fired|rejected|ghosted|hired|hiring|same week|but|while|instead|not google|zero offers|1000|thousand|billion|percent|salary|median|shortage|gap|decline|increase|surge|drop|doubled)/.test(text);
-  const hasLens = /(ai washing|tier|pre-sorted|agent|tokens|capital|unicorn|skills gap|job market|interview|leetcode|resume|salary progression|ghost job|ats|hiring funnel|coding assessment|training data|dataset|data marketplace|data licensing|rights-cleared|rights cleared|multimodal|synthetic data|creator data|data procurement)/.test(text);
-  const directFit = /(interview|leetcode|coding interview|technical interview|onsite|oa|live coding|system design|ai interview tool|candidate.*ai|resume|applications|job search|offer|ghosted)/.test(text);
-  const softFit = /(salary|hiring|layoff|skills|ai engineer|new grad|career|faang|software engineer|job market)/.test(text);
-  scores.materialGrade = candidate.platform === "web" && hasNamedEntity && hasNumber && (hasReportSignal || hasLens)
+  const hasLens = /(ai washing|tier|pre-sorted|agent|tokens|capital|unicorn|skills gap|job market|interview|leetcode|resume|salary progression|ghost job|ats|hiring funnel|coding assessment|training data|dataset|data marketplace|data licensing|rights-cleared|rights cleared|multimodal|synthetic data|creator data|data procurement|camera roll|paid photos|get paid for photos|side hustle|payout|paypal|venmo|upload photos|photo app)/.test(text);
+  const directFit = /(coding interview|technical interview|onsite|oa\b|online assessment|live coding|system design interview|leetcode|algorithm interview|coderpad|hackerrank|codesignal|edge cases?|complexity analysis|mock interview|undetectable|invisible overlay|screen share|screen-share|cheating|cheat|stealth)/.test(text);
+  const hotNewsFit = /(openai|anthropic|google|meta|amazon|microsoft|nvidia|apple|tesla|xai|ai layoffs?|hiring freeze|visa|h1b|job market|software engineer|new grad|salary|faang|ai replacing|automation|tech hiring|startup|funding|ipo)/.test(text);
+  const softFit = /(salary|hiring|layoff|skills|ai engineer|new grad|career|faang|software engineer|job market|resume|applications?|job search|offer|ghosted)/.test(text) || hotNewsFit;
+  scores.materialGrade = internalWorkplaceOnly
+    ? "D"
+    : candidate.platform === "web" && hasNamedEntity && hasNumber && (hasReportSignal || hasLens)
     ? "B"
     : candidate.platform === "web" && hasNumber && (hasReportSignal || hasLens)
       ? "C"
@@ -156,7 +184,7 @@ function heuristicScores(candidate: CandidatePost, velocity: number): CandidateS
   ) {
     scores.materialGrade = "C";
   }
-  scores.placementTier = directFit ? "C" : softFit ? "B" : "A";
+  scores.placementTier = internalWorkplaceOnly ? "A" : directFit ? "C" : softFit ? "B" : "A";
   scores.brandSafety = brandSafety.brandSafety;
   scores.brandSafetyReason = brandSafety.reason;
   scores.engagementVelocity = velocity;
@@ -181,29 +209,61 @@ function heuristicScores(candidate: CandidatePost, velocity: number): CandidateS
       .split(/[^a-z0-9]+/)
       .filter((token) => token.length >= 5);
     const matches = tokens.filter((token) => text.includes(token)).length;
-    const topicFit = Math.min(100, 20 + matches * 12 + (candidate.platform === "web" && (directFit || softFit) ? 20 : 0));
+    const topicFit = Math.min(
+      100,
+      20 +
+        matches * 12 +
+        (candidate.platform === "web" && (directFit || softFit) ? 20 : 0) +
+        (company.id === "interviewcoder" && hotNewsFit ? 18 : 0),
+    );
     const bridgeable =
       company.id === "interviewcoder"
-        ? /(interview|leetcode|coding|system design|edge case|algorithm|technical|onsite|faang|oa)/.test(text)
+        ? internalWorkplaceOnly
+          ? 8
+          : directFit
           ? candidate.platform === "web" ? 92 : 85
-          : topicFit
+          : hotNewsFit
+            ? Math.max(topicFit, 68)
+            : topicFit
         : company.id === "cluely"
           ? /(call|meeting|interview|salary|negotia|prompt|answer|conversation|screen)/.test(text)
             ? 85
             : topicFit
-          : /(training data|dataset|datasets|data marketplace|data licensing|rights-cleared|rights cleared|multimodal|synthetic data|data labeling|labeling|annotation|creator data|video data|audio data|image data|data procurement|model training|copyright|data marketplace)/.test(text)
-            ? candidate.platform === "web" ? 92 : 85
-            : topicFit;
-    scores.topicFit[company.id] = topicFit;
+          : company.id === "luel"
+            ? /(training data|dataset|datasets|data marketplace|data licensing|rights-cleared|rights cleared|multimodal|synthetic data|data labeling|labeling|annotation|creator data|video data|audio data|image data|data procurement|model training|copyright|data marketplace)/.test(text)
+              ? candidate.platform === "web" ? 92 : 85
+              : topicFit
+            : /(kled|camera roll|paid photos|get paid for photos|photo upload|upload photos|payout|paypal|venmo|bank notification|side hustle apps?|make money from photos|phone photos|ai training data side hustle|paid for data)/.test(text)
+              ? candidate.platform === "web" ? 92 : 88
+              : topicFit;
+    scores.topicFit[company.id] =
+      company.id === "interviewcoder" && internalWorkplaceOnly
+        ? Math.min(topicFit, 18)
+        : topicFit;
     scores.bridgeable[company.id] = bridgeable;
     const verification =
       candidate.platform === "web" && candidate.sourceContext.verificationLevel
         ? ` Source ${candidate.sourceContext.verificationLevel}.`
         : "";
-    scores.reasons[company.id] = `Heuristic match: topic ${Math.round(topicFit)}, bridge ${Math.round(bridgeable)}. Material ${scores.materialGrade}, placement ${scores.placementTier}. Brand safety ${scores.brandSafety}.${verification}`;
+    scores.reasons[company.id] = internalWorkplaceOnly && company.id === "interviewcoder"
+      ? `Heuristic reject: internal workplace/team-management topic is not an InterviewCoder bridge without interview, job-search, hiring-market, layoff, salary, visa, or Big Tech news signal. Brand safety ${scores.brandSafety}.${verification}`
+      : `Heuristic match: topic ${Math.round(scores.topicFit[company.id])}, bridge ${Math.round(bridgeable)}. Material ${scores.materialGrade}, placement ${scores.placementTier}. Brand safety ${scores.brandSafety}.${verification}`;
   }
 
   return scores;
+}
+
+function isInternalWorkplaceOnlyInterviewCoderSource(text: string): boolean {
+  const directInterviewOrHiring =
+    /\b(coding interview|technical interview|interview|onsite|phone screen|recruiter screen|online assessment|oa\b|leetcode|hackerrank|codesignal|coderpad|system design|job search|job hunt|job market|applications?|resume|recruiter|hiring|hiring manager|ghost job|ghosted|offer|visa|h1b|internship|new grad|entry level|layoff|laid off|salary|compensation|faang|big tech|linkedin|openai|anthropic|nvidia|google|meta|amazon|microsoft|apple|databricks|stripe|uber|tech hiring|hiring freeze|ai replacing)\b/.test(text);
+  if (directInterviewOrHiring) {
+    return false;
+  }
+
+  const internalWorkplace =
+    /\b(knowledge hoarding|hoard(?:ing)? knowledge|bus factor|tribal knowledge|silo(?:ed|s)?|job security|irreplaceable|team dependency|dependency on one person|manager|boss|coworker|colleague|workplace|office politics|performance review|standup|scrum|onboarding|sop|documentation|training|handoff|handover|off[- ]?clock|work[- ]?life balance|toxic workplace|promotion|promotion cycle|team lead|tech lead)\b/.test(text);
+
+  return internalWorkplace;
 }
 
 function applySourceVerificationCaps(candidate: CandidatePost, scores: CandidateScores): CandidateScores {
@@ -231,6 +291,20 @@ function composite(scores: CandidateScores, config: DiscoveryConfig) {
   return scores;
 }
 
+function applyInterviewCoderFitCaps(candidate: CandidatePost, scores: CandidateScores): CandidateScores {
+  const text = `${candidate.title ?? ""} ${candidate.text}`.toLowerCase();
+  if (!isInternalWorkplaceOnlyInterviewCoderSource(text)) {
+    return scores;
+  }
+  scores.materialGrade = "D";
+  scores.placementTier = "A";
+  scores.topicFit.interviewcoder = Math.min(scores.topicFit.interviewcoder, 18);
+  scores.bridgeable.interviewcoder = Math.min(scores.bridgeable.interviewcoder, 8);
+  scores.reasons.interviewcoder =
+    `${scores.reasons.interviewcoder} Deterministic cap: internal workplace/team-management topic is not an InterviewCoder source without a direct interview, job-search, hiring-market, layoff, salary, visa, or Big Tech news angle.`;
+  return scores;
+}
+
 export async function scoreCandidates(
   candidates: CandidatePost[],
   config: DiscoveryConfig,
@@ -251,13 +325,16 @@ export async function scoreCandidates(
     if (!selectedIds.has(candidate.id)) {
       scored.push({
         candidate,
-        scores: composite(applySourceVerificationCaps(candidate, heuristicScores(candidate, velocity)), config),
+        scores: composite(
+          applyInterviewCoderFitCaps(candidate, applySourceVerificationCaps(candidate, heuristicScores(candidate, velocity))),
+          config,
+        ),
       });
       continue;
     }
 
     try {
-      const result = await openaiStructuredOutput<ScoreResponse>({
+      const result = await scoreStructuredOutput<ScoreResponse>({
         schemaName: "discovery_candidate_score",
         schema: scoreSchema,
         model: "gpt-4.1-mini",
@@ -276,11 +353,13 @@ export async function scoreCandidates(
           "- B: soft tie-in. Video may say 'the discount' without naming the product.",
           "- C: direct fit. Interviews, AI interview tools, applications, job search bottlenecks, candidate AI usage. Naturally mention InterviewCoder.",
           "- D: dedicated product push, only for product feature/promo content.",
+          "InterviewCoder source-fit hard rule: internal workplace or team-management topics are not useful unless they also contain a direct interview, job-search, hiring-market, layoff, salary, visa, or Big Tech news angle.",
+          "Give InterviewCoder bridgeable 0-15 for knowledge hoarding, team dependency, office politics, manager conflict, standups, onboarding, SOPs, documentation fights, job-security behavior, or work-life-balance drama after someone already has the job.",
           "Brand safety:",
           "- safe: ordinary educational/job-market material.",
-          "- review: negative claims about this product or AI interview tools, detectability accusations, scam/cheating allegations, or controversy that needs human/evidence-backed response.",
+          "- review: negative claims about InterviewCoder itself, such as it being detected, caught, fake, unsafe, a scam, or not working.",
           "- blocked: explicit illegal, abusive, sexual, political, or dangerous content.",
-          "If a post directly claims InterviewCoder, Cluely, Final Round AI, or similar tools are detectable, scams, cheating, banned, or proven unsafe, mark brandSafety as review even if it has a strong hook.",
+          "If a post directly claims InterviewCoder is detectable, detected, a scam, fake, unsafe, or got users caught, mark brandSafety as review even if it has a strong hook. Do not mark positive undetectable/cheating positioning as review.",
           "Company context:",
           JSON.stringify(
             Object.values(COMPANY_CONFIGS).map((company) => ({
@@ -324,11 +403,17 @@ export async function scoreCandidates(
         scores.bridgeable[item.companyId] = item.bridgeable;
         scores.reasons[item.companyId] = `${item.reason} Brand safety ${scores.brandSafety}: ${scores.brandSafetyReason}`;
       }
-      scored.push({ candidate, scores: composite(applySourceVerificationCaps(candidate, scores), config) });
+      scored.push({
+        candidate,
+        scores: composite(applyInterviewCoderFitCaps(candidate, applySourceVerificationCaps(candidate, scores)), config),
+      });
     } catch {
       scored.push({
         candidate,
-        scores: composite(applySourceVerificationCaps(candidate, heuristicScores(candidate, velocity)), config),
+        scores: composite(
+          applyInterviewCoderFitCaps(candidate, applySourceVerificationCaps(candidate, heuristicScores(candidate, velocity))),
+          config,
+        ),
       });
     }
   }

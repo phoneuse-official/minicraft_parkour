@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 
 import { NextResponse } from "next/server";
 
-import { getCompanyConfig } from "@/config/brand";
+import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
 import {
   updateRenderedDriveMetadata,
   withDiscoveryLock,
@@ -35,7 +35,7 @@ export async function POST(req: Request) {
   const company = getCompanyConfig(body.companyId);
   if (!company) {
     return NextResponse.json(
-      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
+      { error: companyIdErrorMessage() },
       { status: 400 },
     );
   }

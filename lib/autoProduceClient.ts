@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import {
   getGeneratedPropsPath,
   getGeneratedRenderPath,
+  type RenderOutputScope,
   writeGeneratedJsonAtomically,
 } from "@/lib/generatedPaths";
 import {
@@ -12,8 +13,8 @@ import { enqueueReadyRenderedVideos } from "@/lib/iphonePublishing";
 import { gradeSourceQuality } from "@/lib/sourceQuality";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import type { GenerateResponse } from "@/lib/types";
+import type { CompanyId } from "@/config/brand";
 
-type CompanyId = "interviewcoder" | "cluely" | "luel";
 export type AutoProduceMode = "fast" | "quality";
 type RenderFailureKind = "recoverable" | "unrecoverable";
 type RenderFailureReason =
@@ -35,6 +36,20 @@ type RenderDonePayload = {
   fps?: number | null;
   warnings?: RenderWarning[];
   postTextUrl?: string;
+  renderScope?: RenderOutputScope;
+  posterUrl?: string;
+  renderFrameQa?: {
+    qaScore: number;
+    bestCoverFrameId?: string;
+    bestCoverTimestampSec?: number;
+    issues: string[];
+    notes: string;
+    sampledFrames?: Array<{
+      frameId: string;
+      timestampSec: number;
+      url?: string;
+    }>;
+  };
   videoFilename?: string;
   keyword?: string;
 };
@@ -98,9 +113,13 @@ type ViralRewriteResponse =
           score: number;
           readyToRender: boolean;
           issues: string[];
+          firstThreeSecondsScore?: number;
+          socialResponseScore?: number;
           viralPotentialScore?: number;
           viralCandidate?: boolean;
         };
+        firstThreeSecondsScore?: number;
+        socialResponseScore?: number;
         viralPotentialScore?: number;
         viralCandidate?: boolean;
       }>;
@@ -134,8 +153,10 @@ export type AutoProduceOptions = {
   maxRenders?: number;
   scanFirst?: boolean;
   renderQuality?: "draft" | "final";
+  renderScope?: RenderOutputScope;
   productionMode?: AutoProduceMode;
   scanResetFirst?: boolean;
+  abortSignal?: AbortSignal;
   onProgress?: (event: AutoProduceProgress) => void | Promise<void>;
 };
 
@@ -176,10 +197,11 @@ export type AutoProduceResult = {
   rendered: Array<{
     candidateId: string;
     sourceUrl: string;
-	    variantId: string;
-	    renderUrl: string;
-	    postTextUrl?: string;
-	    title?: string;
+    variantId: string;
+    renderUrl: string;
+    postTextUrl?: string;
+    renderScope?: RenderOutputScope;
+    title?: string;
     caption?: string;
     dmTemplate?: string;
     driveUploadStatus?: "disabled" | "uploaded" | "failed";
@@ -193,9 +215,13 @@ export type AutoProduceResult = {
     publishNotes?: string[];
     renderFps?: number | null;
     renderWarnings?: RenderWarning[];
+    posterUrl?: string;
+    renderFrameQa?: RenderDonePayload["renderFrameQa"];
     keyword?: string;
     scriptScore?: number;
     scriptIssues?: string[];
+    firstThreeSecondsScore?: number;
+    socialResponseScore?: number;
     viralPotentialScore?: number;
     viralCandidate?: boolean;
     visualBeats?: {
@@ -218,6 +244,10 @@ export type AutoProduceResult = {
       };
       maxVisualGapSeconds?: number;
       brollStyleWarnings?: string[];
+      openingVisualScore?: number;
+      openingVisualWarnings?: string[];
+      visualDiversityScore?: number;
+      visualDiversityWarnings?: string[];
     };
     captionCoverage?: {
       coveragePercent: number;
@@ -286,6 +316,25 @@ function joinUrl(baseUrl: string, path: string): string {
   return new URL(path, baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`).toString();
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchWithRetry(url: string, init: RequestInit, attempts = 3): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await fetch(url, init);
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts - 1) {
+        await sleep(1000 * (attempt + 1));
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
 function truthy(value: string | undefined): boolean {
   return /^(1|true|yes|on)$/i.test(value?.trim() ?? "");
 }
@@ -294,8 +343,8 @@ function isDriveUploadEnabled(): boolean {
   return truthy(process.env.GOOGLE_DRIVE_UPLOAD_ENABLED);
 }
 
-function disabledDriveUpload(): DriveUploadOutcome {
-  return { status: "disabled", reason: DRIVE_DISABLED_REASON };
+function disabledDriveUpload(reason = DRIVE_DISABLED_REASON): DriveUploadOutcome {
+  return { status: "disabled", reason };
 }
 
 async function jsonFetch<T>(
@@ -303,13 +352,19 @@ async function jsonFetch<T>(
   path: string,
   init?: RequestInit,
 ): Promise<T> {
-  const response = await fetch(joinUrl(baseUrl, path), {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
-  });
+  let response: Response;
+  try {
+    response = await fetchWithRetry(joinUrl(baseUrl, path), {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init?.headers ?? {}),
+      },
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${path}: ${message}`);
+  }
   const text = await response.text();
   const data = text ? JSON.parse(text) as T & { error?: string } : ({} as T & { error?: string });
   if (!response.ok) {
@@ -324,11 +379,17 @@ async function readSseUntilDone(
   body: unknown,
   onEvent?: (event: string, payload: unknown) => void | Promise<void>,
 ) {
-  const response = await fetch(joinUrl(baseUrl, path), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  let response: Response;
+  try {
+    response = await fetchWithRetry(joinUrl(baseUrl, path), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${path}: ${message}`);
+  }
   if (!response.ok || !response.body) {
     const text = await response.text().catch(() => "");
     let error = `HTTP ${response.status}`;
@@ -419,6 +480,14 @@ function classifyRenderFailure(message: string): {
     /enoent: no such file or directory/i.test(message) ||
     normalized.includes("generated asset path is unsafe") ||
     normalized.includes("failed to fetch") ||
+    normalized.includes("fetch failed") ||
+    normalized.includes("econnreset") ||
+    normalized.includes("econnrefused") ||
+    normalized.includes("socket") ||
+    normalized.includes("network") ||
+    normalized.includes("sse stream ended") ||
+    normalized.includes("terminated") ||
+    normalized.includes("aborted") ||
     normalized.includes("could not load") ||
     normalized.includes("media loading failed")
   ) {
@@ -516,9 +585,13 @@ function autoVariantId(entry: QueueEntryDto, sourceVariantId: string, index: num
 function variantsToRender(
   rewrite: Extract<ViralRewriteResponse, { kind: "accepted" }>,
   limit: number,
+  requireViralCandidate = false,
 ) {
   const readyVariants = rewrite.variants.filter(
-    (variant) => variant.readyToRender === true && variant.scriptQualityReport?.readyToRender === true,
+    (variant) =>
+      variant.readyToRender === true &&
+      variant.scriptQualityReport?.readyToRender === true &&
+      (!requireViralCandidate || variant.viralCandidate === true),
   );
   if (readyVariants.length === 0) {
     return [];
@@ -534,11 +607,72 @@ function variantsToRender(
     .sort(
       (left, right) =>
         Number(right.viralCandidate === true) - Number(left.viralCandidate === true) ||
+        (right.firstThreeSecondsScore ?? right.scriptQualityReport?.firstThreeSecondsScore ?? 0) -
+          (left.firstThreeSecondsScore ?? left.scriptQualityReport?.firstThreeSecondsScore ?? 0) ||
+        (right.socialResponseScore ?? right.scriptQualityReport?.socialResponseScore ?? 0) -
+          (left.socialResponseScore ?? left.scriptQualityReport?.socialResponseScore ?? 0) ||
         (right.viralPotentialScore ?? right.scriptQualityReport?.viralPotentialScore ?? 0) -
           (left.viralPotentialScore ?? left.scriptQualityReport?.viralPotentialScore ?? 0) ||
         (right.scriptQualityReport?.score ?? 0) - (left.scriptQualityReport?.score ?? 0),
     )
     .slice(0, limit);
+}
+
+function qualityBrollGate(payload: GenerateResponse): string[] {
+  const visualBeats = payload.qualityReport?.visualBeats;
+  if (!visualBeats) {
+    return ["Missing B-roll quality report."];
+  }
+
+  const meaningful = visualBeats.meaningfulVisualBeats ?? visualBeats.resolved;
+  const totalDuration = visualBeats.brollDistribution?.totalDurationSec ?? 55;
+  const targetMeaningful = Math.max(4, Math.min(9, Math.ceil(totalDuration / 9)));
+  return [
+    visualBeats.resolved < targetMeaningful
+      ? `Quality visual beat gate failed: ${visualBeats.resolved}/${targetMeaningful} resolved.`
+      : "",
+    meaningful < targetMeaningful
+      ? `Quality meaningful visual gate failed: ${meaningful}/${targetMeaningful} meaningful.`
+      : "",
+    (visualBeats.genericCardCount ?? 0) > 0
+      ? `Generic B-roll cards are not allowed: ${visualBeats.genericCardCount}.`
+      : "",
+    (visualBeats.brollQualityScore ?? 100) < 75
+      ? `B-roll quality score too low: ${visualBeats.brollQualityScore}.`
+      : "",
+    (visualBeats.openingVisualScore ?? 100) < 65
+      ? `Opening visual score too low: ${visualBeats.openingVisualScore}.`
+      : "",
+    (visualBeats.visualDiversityScore ?? 100) < 50
+      ? `Visual diversity score too low: ${visualBeats.visualDiversityScore}.`
+      : "",
+    (visualBeats.maxVisualGapSeconds ?? 0) > 10
+      ? `B-roll max visual gap too large: ${visualBeats.maxVisualGapSeconds}s.`
+      : "",
+  ].filter(Boolean) as string[];
+}
+
+function isBlockingBrollStyleWarning(warning: string): boolean {
+  return !/^max visual gap\b/i.test(warning) && warning !== "visual beats are front-loaded";
+}
+
+function isBlockingRenderFrameQa(renderFrameQa: RenderDonePayload["renderFrameQa"]): boolean {
+  if (!renderFrameQa) {
+    return false;
+  }
+  if (renderFrameQa.qaScore < 60) {
+    return true;
+  }
+  const issueText = renderFrameQa.issues.join(" ");
+  if (/\b(blank|black|broken|missing|failed|unreadable|illegible)\b/i.test(issueText)) {
+    return true;
+  }
+  if (/\b(caption|captions)\b.{0,40}\b(face|faces)\b/i.test(issueText)) {
+    return true;
+  }
+  return renderFrameQa.qaScore < 65 &&
+    (/\b(caption|captions)\b.{0,40}\bb-?roll\b/i.test(issueText) ||
+      /\b(tiny|irrelevant)\b.{0,30}\bb-?roll\b/i.test(issueText));
 }
 
 const TOPIC_STOPWORDS = new Set([
@@ -606,26 +740,12 @@ function dedupeEntriesByTopic(entries: QueueEntryDto[]): QueueEntryDto[] {
 
 function detectBrandReview(entry: QueueEntryDto): string | null {
   const text = `${entry.candidate.title ?? ""} ${entry.candidate.text}`.toLowerCase();
-  const namesProduct =
-    /\b(interview coder|interviewcoder|cluely|luel|luel ai|luel\.ai|final round ai|finalround ai|finalroundai|linkjob|ultracode|natively|interview copilot|ai copilot|ai coding assistant|coding interview assistant)\b/.test(text);
-  const makesDetectionClaim =
-    /\b(detectable|detected|undetectable|detection|caught|flagged|banned|proof|exposed|scam|cheat|cheating|anti-cheat|anti cheating|proctoring|bypass|stealth|invisible|fooled|surveillance|replayable logs)\b/.test(text);
-  const strongNegative =
-    /\b(100 percent|100%|always|easily|proof|psa|scam|fake|exposed|do not use|don't use|caught|banned)\b/.test(text);
-  const interviewContext =
-    /\b(interview|coding interview|technical interview|coderpad|hackerrank|codesignal|bryq|leetcode|live coding|assessment|proctor|proctored)\b/.test(text);
-  const riskyCheatingOrDetectionAngle =
-    interviewContext &&
-    /\b(cheat|cheating|undetectable|detectable|detection|detected|anti-cheat|anti cheating|proctoring|bypass|stealth|invisible|fooled|surveillance|replayable logs)\b/.test(text);
+  const namesInterviewCoder = /\b(interview coder|interviewcoder)\b/.test(text);
+  const negativeClaim =
+    /\b(detectable|detected|caught|flagged|banned|scam|fake|exposed|do not use|don't use|unsafe|doesn't work|does not work|got people caught)\b/.test(text);
 
-  if (namesProduct && makesDetectionClaim && strongNegative) {
-    return "Negative product/detectability claim needs human review or evidence-backed rebuttal before production.";
-  }
-  if (namesProduct && makesDetectionClaim) {
-    return "Product detectability claim should not be auto-produced without a verified response angle.";
-  }
-  if (riskyCheatingOrDetectionAngle) {
-    return "Brand safety review: AI interview cheating or detectability source needs human review before auto production.";
+  if (namesInterviewCoder && negativeClaim) {
+    return "Negative InterviewCoder claim needs human review before auto production.";
   }
   return null;
 }
@@ -640,15 +760,13 @@ function evaluateVariantPublishability(
   const allText = `${script}\n${caption}`;
 
   if (
-    /\b(cheat|cheating|undetectable|detectable|detection|detected|bypass|stealth|invisible|fooled|anti-cheat|anti cheating)\b/.test(
-      allText,
+    companyId === "interviewcoder" &&
+    (
+      /\b(interviewcoder|interview coder)\b.{0,120}\b(detected|detectable|caught|flagged|banned|scam|fake|unsafe|exposed|do not use|don't use|doesn't work|does not work|got people caught)\b/.test(allText) ||
+      /\b(detected|detectable|caught|flagged|banned|scam|fake|unsafe|exposed|do not use|don't use|doesn't work|does not work|got people caught)\b.{0,120}\b(interviewcoder|interview coder)\b/.test(allText)
     )
   ) {
-    return "Publishability gate: output contains cheating, detectability, or bypass framing.";
-  }
-
-  if (/\bcheat\s+code\b/.test(caption) || /\bcheat\s+code\b/.test(script)) {
-    return "Publishability gate: caption or script uses unsafe 'cheat code' framing.";
+    return "Publishability gate: output repeats negative claims about InterviewCoder.";
   }
   if (
     companyId === "luel" &&
@@ -658,8 +776,22 @@ function evaluateVariantPublishability(
   ) {
     return "Publishability gate: Luel output sounds spammy or legally unsafe.";
   }
+  if (
+    companyId === "kled" &&
+    /\b(guaranteed payout|guaranteed income|get rich|get rich quick|easy money|passive income|no work|secret cash|instant cash|adult photos|onlyfans|nsfw|stolen data|stolen content|scrape private data|private data bypass)\b/.test(
+      allText,
+    )
+  ) {
+    return "Publishability gate: Kled output sounds spammy, adult-coded, or legally unsafe.";
+  }
+  if (
+    companyId === "kled" &&
+    /\b(interviewcoder|interview coder|cluely|luel|interviewpeter20|cluelypeter20|discount code)\b/.test(allText)
+  ) {
+    return "Publishability gate: Kled output leaked another client brand or discount language.";
+  }
 
-  const tier = entry.scores.placementTier;
+  const tier = variant.placementTier ?? entry.scores.placementTier;
   const videoMentionsProduct =
     /\b(interviewcoder|interview coder|interviewcoder discount|discount code|interviewpeter20)\b/.test(script) ||
     /\b(interviewcoder|interview coder)\b/.test(caption);
@@ -677,7 +809,7 @@ function scoreRenderedPublishability(
 ): { publishScore: number; readyToPost: boolean; publishNotes: string[] } {
   const notes: string[] = [];
   let score = 100;
-  const tier = entry.scores.placementTier;
+  const tier = variant.placementTier ?? entry.scores.placementTier;
   const grade = entry.scores.materialGrade;
   const script = variant.script.toLowerCase();
   const caption = (variant.caption ?? "").toLowerCase();
@@ -714,6 +846,20 @@ function scoreRenderedPublishability(
     notes.push("DM may be too thin");
   }
 
+  const firstThreeSecondsScore =
+    variant.firstThreeSecondsScore ?? variant.scriptQualityReport?.firstThreeSecondsScore;
+  if (typeof firstThreeSecondsScore === "number" && firstThreeSecondsScore < 65) {
+    score -= 12;
+    notes.push(`first 3 seconds are weak (${firstThreeSecondsScore})`);
+  }
+
+  const socialResponseScore =
+    variant.socialResponseScore ?? variant.scriptQualityReport?.socialResponseScore;
+  if (typeof socialResponseScore === "number" && socialResponseScore < 55) {
+    score -= 10;
+    notes.push(`social response is weak (${socialResponseScore})`);
+  }
+
   if (companyId === "interviewcoder" && /\b(interviewcoder|interview coder)\b/.test(caption)) {
     score -= 5;
     notes.push("caption mentions product");
@@ -737,21 +883,28 @@ function scoreRenderedPublishability(
     score -= 15;
     notes.push("source is not clearly tied to the AI data supply chain");
   }
-
-  if (/\b(cheat|cheating|undetectable|detectable|bypass|stealth)\b/.test(`${script}\n${caption}\n${dm}`)) {
-    score -= 30;
-    notes.push("unsafe cheating or detectability wording");
+  if (
+    companyId === "kled" &&
+    !/\b(kled|camera roll|photos?|videos?|files?|upload|payout|paypal|venmo|bank|paid|phone|side hustle|ai training data|data marketplace|normal photos?)\b/.test(
+      `${source}\n${script}\n${dm}`,
+    )
+  ) {
+    score -= 15;
+    notes.push("source is not clearly tied to Kled camera-roll payout content");
   }
 
   const hasProductPath =
     companyId === "luel"
       ? /\b(luel|rights-cleared|dataset checklist|training data marketplace|https:\/\/www\.luel\.ai)\b/.test(dm) ||
         /\b(luel|rights-cleared|dataset marketplace|training data marketplace)\b/.test(script)
+      : companyId === "kled"
+        ? /\b(kled|camera-roll payout|camera roll payout|paid photos|photo upload|https:\/\/www\.kled\.ai)\b/.test(dm) ||
+          /\b(kled|camera roll|paid photos|payout|upload photos)\b/.test(script)
       : /\b(interviewcoder|interview coder|interviewpeter20|discount)\b/.test(dm) ||
         /\b(interviewcoder|interview coder|interviewpeter20|discount)\b/.test(script);
   if (!hasProductPath) {
     score -= 10;
-    notes.push(`no ${companyId === "luel" ? "Luel" : "InterviewCoder"} conversion path`);
+    notes.push(`no ${companyId === "luel" ? "Luel" : companyId === "kled" ? "Kled" : "InterviewCoder"} conversion path`);
   }
 
   const publishScore = Math.max(0, Math.min(100, Math.round(score)));
@@ -763,7 +916,9 @@ function scoreRenderedPublishability(
         note.includes("unsafe") ||
         note.includes("below normal auto threshold") ||
         note.includes("not directly interview-specific") ||
-        note.includes("not clearly tied")
+        note.includes("not clearly tied") ||
+        note.includes("first 3 seconds are weak") ||
+        note.includes("social response is weak")
       )),
     publishNotes: notes,
   };
@@ -866,8 +1021,17 @@ function sortProductionEntries(entries: QueueEntryDto[], companyId: CompanyId): 
 }
 
 export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoProduceResult> {
+  const assertNotAborted = () => {
+    if (options.abortSignal?.aborted) {
+      throw new Error("Auto produce request aborted.");
+    }
+  };
+  assertNotAborted();
   const startedAt = new Date().toISOString();
   const productionMode: AutoProduceMode = options.productionMode === "quality" ? "quality" : "fast";
+  const renderScope: RenderOutputScope =
+    options.renderScope === "smoke" ? "smoke" : "production";
+  const isSmokeRender = renderScope === "smoke";
   const runLimitMs = productionMode === "quality" ? 75 * 60 * 1000 : 40 * 60 * 1000;
   const startedMs = Date.now();
   const deadlineAt = startedMs + runLimitMs;
@@ -921,6 +1085,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
     };
   };
   const emit = async (event: AutoProduceProgress) => {
+    assertNotAborted();
     result.stageEvents.push(event);
     if (result.stageEvents.length > 80) {
       result.stageEvents = result.stageEvents.slice(-80);
@@ -942,6 +1107,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
   };
 
   async function scanFresh(resetQueue: boolean) {
+    assertNotAborted();
     result.scanRounds += 1;
     await emit({
       stage: "scan",
@@ -967,6 +1133,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
       ? Math.max(150, limit * 4, maxRenders * 30)
       : Math.max(50, limit);
   const loadProductionEntries = async () => {
+    assertNotAborted();
     await emit({ stage: "queue", message: `Loading up to ${queueLimit} queued candidates` });
     const queue = await jsonFetch<{ entries: QueueEntryDto[] }>(
       options.baseUrl,
@@ -1047,6 +1214,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
 
   let nextEntryIndex = 0;
   async function processEntry(entry: QueueEntryDto, entryIndex: number) {
+    assertNotAborted();
     result.considered += 1;
     const scriptStartedAt = Date.now();
     try {
@@ -1122,7 +1290,11 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         result.weakVerifiedCount += 1;
       }
 
-      const renderableVariants = variantsToRender(rewrite, variantsPerCandidate);
+      const renderableVariants = variantsToRender(
+        rewrite,
+        variantsPerCandidate,
+        productionMode === "quality",
+      );
       if (renderableVariants.length === 0) {
         const reason =
           `No ready-to-render script passed quality gate: ${
@@ -1182,6 +1354,8 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
             materialBoost +
             sourceTypeBoost +
             (variant.viralCandidate ? 45 : 0) +
+            (variant.firstThreeSecondsScore ?? variant.scriptQualityReport?.firstThreeSecondsScore ?? 0) * 0.4 +
+            (variant.socialResponseScore ?? variant.scriptQualityReport?.socialResponseScore ?? 0) * 0.3 +
             (variant.viralPotentialScore ?? variant.scriptQualityReport?.viralPotentialScore ?? 0) +
             (variant.scriptQualityReport?.score ?? 0) +
             (variant.score ?? 0) * 10 +
@@ -1209,6 +1383,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
   }
 
   async function buildBackupPool() {
+    assertNotAborted();
     const workerCount = Math.min(scriptConcurrency, Math.max(0, selectedEntries.length - nextEntryIndex));
     if (workerCount <= 0) {
       return;
@@ -1279,6 +1454,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
   }
 
   const refillRenderPool = async () => {
+    assertNotAborted();
     const beforePrepared = unattemptedRenderJobCount();
     if (nextEntryIndex < selectedEntries.length) {
       await buildBackupPool();
@@ -1314,6 +1490,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
 
   let reportedEmptyPool = false;
   while (result.rendered.length < maxRenders) {
+    assertNotAborted();
     if (Date.now() >= deadlineAt) {
       setTimeoutStage("render");
       result.errors.push({
@@ -1344,11 +1521,13 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
     let lastError: string | null = null;
     let lastRenderPayload: RenderDonePayload = {};
     let lastGeneratePayload: GenerateResponse | null = null;
+    let skippedRenderJob = false;
 
     for (let attempt = 0; attempt < 2 && !renderedVariantId; attempt++) {
+      assertNotAborted();
       const baseVariantId = autoVariantId(entry, variant.id, variantIndex);
       const variantId = attempt === 0 ? baseVariantId : `${baseVariantId}-retry`;
-      const enableBroll = productionMode === "quality" && attempt === 0;
+      const enableBroll = productionMode === "quality";
       let retrySameRenderAfterPropsRepair = false;
 
       await emit({
@@ -1361,7 +1540,9 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         progress: 0,
         message: attempt === 0
           ? `Filling video slot ${slotIndex}/${maxRenders}. ${enableBroll ? "Generating audio and selected B-roll" : "Fast mode: 30fps render with B-roll off"} for ${variantId}`
-          : `Retrying slot ${slotIndex}/${maxRenders} without B-roll and with a fresh background`,
+          : enableBroll
+            ? `Retrying slot ${slotIndex}/${maxRenders} with fresh B-roll and background`
+            : `Retrying slot ${slotIndex}/${maxRenders} without B-roll and with a fresh background`,
       });
       try {
         let lastGenerateProgressPct = -1;
@@ -1375,6 +1556,8 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
           enableBroll,
           sourcePlatform: entry.candidate.platform,
           creativeMode: "diverse",
+          scope: renderScope,
+          recordCreativeUsage: !isSmokeRender,
         }, async (_event, payload) => {
           const progress = payload as Partial<{ progress: number; stage: string }>;
           if (typeof progress.progress === "number") {
@@ -1397,6 +1580,25 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         }) as GenerateResponse;
         generateMs += Date.now() - generateStartedAt;
         lastGeneratePayload = generatePayload;
+        if (productionMode === "quality") {
+          const brollIssues = qualityBrollGate(generatePayload);
+          if (brollIssues.length > 0) {
+            const reason = `Quality B-roll gate failed: ${brollIssues.slice(0, 3).join(" ")}`;
+            lastError = reason;
+            skippedRenderJob = true;
+            pushSkipped(entry.candidate.id, reason, "render");
+            await emit({
+              stage: "skip",
+              candidateId: entry.candidate.id,
+              title: entry.candidate.title,
+              variantId,
+              index: slotIndex,
+              total: maxRenders,
+              message: reason,
+            });
+            break;
+          }
+        }
         const repairedProps = await repairGeneratedPropsFromPayload({
           companyId: options.companyId,
           variantId,
@@ -1432,6 +1634,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
             companyId: options.companyId,
             variantId,
             quality: effectiveRenderQuality,
+            scope: renderScope,
             title: variant.title,
             keyword: variant.keyword,
             script: variant.script,
@@ -1503,7 +1706,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
             message: `Render quality warning: ${warning.message}`,
           });
         }
-        await stat(getGeneratedRenderPath(options.companyId, variantId));
+        await stat(getGeneratedRenderPath(options.companyId, variantId, renderScope));
         renderedVariantId = variantId;
       } catch (error) {
         lastError = error instanceof Error ? error.message : String(error);
@@ -1539,7 +1742,9 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
           index: slotIndex,
           total: maxRenders,
           message: attempt === 0
-            ? `${lastError}. Classified as ${classification.reason}; retrying once without B-roll.`
+            ? productionMode === "quality"
+              ? `${lastError}. Classified as ${classification.reason}; retrying once with fresh B-roll.`
+              : `${lastError}. Classified as ${classification.reason}; retrying once without B-roll.`
             : `${lastError}. Classified as ${classification.reason}; trying the next acceptable script if one is available.`,
         });
         if (retrySameRenderAfterPropsRepair) {
@@ -1549,6 +1754,9 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
     }
 
     if (!renderedVariantId) {
+      if (skippedRenderJob) {
+        continue;
+      }
       result.errors.push({
         candidateId: entry.candidate.id,
         stage: "render",
@@ -1559,8 +1767,13 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
 
     try {
       const renderedAt = new Date().toISOString();
-      const localRenderPath = getGeneratedRenderPath(options.companyId, renderedVariantId);
-      const driveUpload = isDriveUploadEnabled()
+      const localRenderPath = getGeneratedRenderPath(
+        options.companyId,
+        renderedVariantId,
+        renderScope,
+      );
+      const resolvedKeyword = lastRenderPayload.keyword ?? variant.keyword;
+      const driveUpload = !isSmokeRender && isDriveUploadEnabled()
         ? await (async () => {
             await emit({
               stage: "uploading",
@@ -1575,15 +1788,19 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
               companyId: options.companyId,
               variantId: renderedVariantId,
               filePath: localRenderPath,
-	              sourceUrl: entry.candidate.url,
-	              title: variant.title,
-	              keyword: variant.keyword,
-	              caption: variant.caption,
+              sourceUrl: entry.candidate.url,
+              title: variant.title,
+              keyword: resolvedKeyword,
+              caption: variant.caption,
               dmTemplate: variant.dmTemplate,
               createdAt: renderedAt,
             });
           })()
-        : disabledDriveUpload();
+        : disabledDriveUpload(
+            isSmokeRender
+              ? "Smoke render: Google Drive upload skipped."
+              : undefined,
+          );
       const driveMetadata = driveMetadataFromUpload(driveUpload);
       if (driveUpload.status === "uploaded") {
         result.driveUploads.uploadedCount += 1;
@@ -1618,26 +1835,36 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
       const visualBeats = generateQuality?.visualBeats;
       const captionCoverage = generateQuality?.captionCoverage;
       const duplicateRisk = visualStyle?.duplicateRisk ?? generateQuality?.creativeDiversity?.duplicateRisk;
-      const brollStyleWarnings = visualBeats?.brollStyleWarnings ?? [];
-      const maxVisualGapSeconds = visualBeats?.maxVisualGapSeconds;
+      const brollStyleWarnings = (visualBeats?.brollStyleWarnings ?? []).filter(isBlockingBrollStyleWarning);
+      const openingVisualWarnings = visualBeats?.openingVisualWarnings ?? [];
+      const targetVisualBeats = visualBeats
+        ? Math.max(4, Math.min(9, Math.ceil((visualBeats.brollDistribution?.totalDurationSec ?? 55) / 9)))
+        : 0;
       const qualityNotes = [
-        productionMode === "quality" && visualBeats && visualBeats.resolved < 3
-          ? `Quality visual beat warning: ${visualBeats.resolved}/3 resolved`
+        ...(productionMode === "quality" ? qualityBrollGate(lastGeneratePayload as GenerateResponse) : []),
+        productionMode === "quality" && visualBeats && visualBeats.resolved < targetVisualBeats
+          ? `Quality visual beat warning: ${visualBeats.resolved}/${targetVisualBeats} resolved`
           : "",
-        productionMode === "quality" && visualBeats && (visualBeats.meaningfulVisualBeats ?? visualBeats.resolved) < 3
-          ? `Quality meaningful visual warning: ${visualBeats.meaningfulVisualBeats ?? visualBeats.resolved}/3 meaningful`
+        productionMode === "quality" && visualBeats && (visualBeats.meaningfulVisualBeats ?? visualBeats.resolved) < targetVisualBeats
+          ? `Quality meaningful visual warning: ${visualBeats.meaningfulVisualBeats ?? visualBeats.resolved}/${targetVisualBeats} meaningful`
           : "",
         productionMode === "quality" && visualBeats && (visualBeats.genericCardCount ?? 0) > 0
           ? `Generic B-roll card warning: ${visualBeats.genericCardCount} weak cards`
           : "",
-        productionMode === "quality" && visualBeats && (visualBeats.brollQualityScore ?? 100) < 65
+        productionMode === "quality" && visualBeats && (visualBeats.brollQualityScore ?? 100) < 75
           ? `B-roll quality warning: score ${visualBeats.brollQualityScore}`
-          : "",
-        productionMode === "quality" && typeof maxVisualGapSeconds === "number" && maxVisualGapSeconds > 15
-          ? `B-roll distribution warning: ${Math.round(maxVisualGapSeconds)}s max visual gap`
           : "",
         productionMode === "quality" && brollStyleWarnings.length > 0
           ? `B-roll style warning: ${brollStyleWarnings.slice(0, 2).join(" ")}`
+          : "",
+        productionMode === "quality" && visualBeats && (visualBeats.openingVisualScore ?? 100) < 65
+          ? `Opening visual warning: score ${visualBeats.openingVisualScore}${openingVisualWarnings.length ? ` (${openingVisualWarnings.slice(0, 2).join(" ")})` : ""}`
+          : "",
+        productionMode === "quality" && visualBeats && (visualBeats.visualDiversityScore ?? 100) < 50
+          ? `Visual diversity warning: score ${visualBeats.visualDiversityScore}${visualBeats.visualDiversityWarnings?.length ? ` (${visualBeats.visualDiversityWarnings.slice(0, 2).join(" ")})` : ""}`
+          : "",
+        isBlockingRenderFrameQa(lastRenderPayload.renderFrameQa)
+          ? `Render frame QA warning: score ${lastRenderPayload.renderFrameQa?.qaScore ?? "unknown"}${lastRenderPayload.renderFrameQa?.issues.length ? ` (${lastRenderPayload.renderFrameQa.issues.slice(0, 2).join(" ")})` : ""}`
           : "",
         captionCoverage && (
           captionCoverage.coveragePercent < 100 ||
@@ -1653,51 +1880,72 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
           ? `Viral candidate gate: score ${variant.viralPotentialScore ?? variant.scriptQualityReport?.viralPotentialScore ?? "unknown"}`
           : "",
       ].filter(Boolean);
+      if (productionMode === "quality" && qualityNotes.length > 0) {
+        const reason = `Quality gate rejected rendered video: ${qualityNotes.slice(0, 3).join(" ")}`;
+        pushSkipped(entry.candidate.id, reason, "render");
+        await emit({
+          stage: "skip",
+          candidateId: entry.candidate.id,
+          title: entry.candidate.title,
+          variantId: renderedVariantId,
+          index: slotIndex,
+          total: maxRenders,
+          message: reason,
+        });
+        continue;
+      }
       const publishNotes = [
         ...publishability.publishNotes,
         ...renderWarnings.map((warning) => warning.message),
         ...qualityNotes,
       ];
       const readyToPost =
+        !isSmokeRender &&
         publishability.readyToPost &&
         renderWarnings.length === 0 &&
         qualityNotes.length === 0 &&
         variant.viralCandidate === true;
-      await jsonFetch(options.baseUrl, "/api/discovery/decision", {
-        method: "PATCH",
-        body: JSON.stringify({
-          candidateId: entry.candidate.id,
-          companyId: options.companyId,
-          decision: "rendered",
-          renderedVariantId,
-          renderedTitle: variant.title,
-          renderedCaption: variant.caption,
-          renderedDmTemplate: variant.dmTemplate,
-          publishScore: publishability.publishScore,
-          readyToPost,
-          publishNotes,
-          renderFps: lastRenderPayload.fps ?? null,
-          renderWarnings,
-          keyword: variant.keyword,
-          scriptScore: variant.scriptQualityReport?.score,
-          scriptIssues: variant.scriptQualityReport?.issues,
-          viralPotentialScore: variant.viralPotentialScore ?? variant.scriptQualityReport?.viralPotentialScore,
-          viralCandidate: variant.viralCandidate,
-          visualBeats,
-          captionCoverage,
-          profileSlot: visualStyle?.profileSlot,
-          backgroundId: visualStyle?.backgroundId,
-          creativeFingerprint: visualStyle?.creativeFingerprint,
-          creativeDiversityScore: visualStyle?.creativeDiversityScore,
-          duplicateRisk: visualStyle?.duplicateRisk,
-          captionPreset: visualStyle?.captionPreset,
-          characterPreset: visualStyle?.characterPreset,
-          brollStyle: visualStyle?.brollStyle,
-          publishingQueuedStatus:
-            readyToPost && driveUpload.status === "uploaded" ? "requested" : "not_applicable",
-          ...driveMetadata,
-        }),
-      });
+      if (!isSmokeRender) {
+        await jsonFetch(options.baseUrl, "/api/discovery/decision", {
+          method: "PATCH",
+          body: JSON.stringify({
+            candidateId: entry.candidate.id,
+            companyId: options.companyId,
+            decision: "rendered",
+            renderedVariantId,
+            renderedTitle: variant.title,
+            renderedCaption: variant.caption,
+            renderedDmTemplate: variant.dmTemplate,
+            publishScore: publishability.publishScore,
+            readyToPost,
+            publishNotes,
+            renderFps: lastRenderPayload.fps ?? null,
+            renderWarnings,
+            posterUrl: lastRenderPayload.posterUrl,
+            renderFrameQa: lastRenderPayload.renderFrameQa,
+            keyword: resolvedKeyword,
+            scriptScore: variant.scriptQualityReport?.score,
+            scriptIssues: variant.scriptQualityReport?.issues,
+            firstThreeSecondsScore: variant.firstThreeSecondsScore ?? variant.scriptQualityReport?.firstThreeSecondsScore,
+            socialResponseScore: variant.socialResponseScore ?? variant.scriptQualityReport?.socialResponseScore,
+            viralPotentialScore: variant.viralPotentialScore ?? variant.scriptQualityReport?.viralPotentialScore,
+            viralCandidate: variant.viralCandidate,
+            visualBeats,
+            captionCoverage,
+            profileSlot: visualStyle?.profileSlot,
+            backgroundId: visualStyle?.backgroundId,
+            creativeFingerprint: visualStyle?.creativeFingerprint,
+            creativeDiversityScore: visualStyle?.creativeDiversityScore,
+            duplicateRisk: visualStyle?.duplicateRisk,
+            captionPreset: visualStyle?.captionPreset,
+            characterPreset: visualStyle?.characterPreset,
+            brollStyle: visualStyle?.brollStyle,
+            publishingQueuedStatus:
+              readyToPost && driveUpload.status === "uploaded" ? "requested" : "not_applicable",
+            ...driveMetadata,
+          }),
+        });
+      }
 
       const publishingQueuedStatus: "not_applicable" | "requested" | "failed" =
         readyToPost && driveUpload.status === "uploaded" ? "requested" : "not_applicable";
@@ -1717,10 +1965,15 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         candidateId: entry.candidate.id,
         sourceUrl: entry.candidate.url,
         variantId: renderedVariantId,
-        renderUrl: `/api/render/file?companyId=${options.companyId}&variantId=${renderedVariantId}`,
+        renderUrl: `/api/render/file?companyId=${options.companyId}&variantId=${renderedVariantId}${
+          isSmokeRender ? "&scope=smoke" : ""
+        }`,
         postTextUrl:
           lastRenderPayload.postTextUrl ??
-          `/api/render/file?companyId=${options.companyId}&variantId=${renderedVariantId}&format=text`,
+          `/api/render/file?companyId=${options.companyId}&variantId=${renderedVariantId}&format=text${
+            isSmokeRender ? "&scope=smoke" : ""
+          }`,
+        renderScope,
         title: variant.title,
         caption: variant.caption,
         dmTemplate: variant.dmTemplate,
@@ -1729,9 +1982,13 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         publishNotes,
         renderFps: lastRenderPayload.fps ?? null,
         renderWarnings,
-        keyword: variant.keyword,
+        posterUrl: lastRenderPayload.posterUrl,
+        renderFrameQa: lastRenderPayload.renderFrameQa,
+        keyword: resolvedKeyword,
         scriptScore: variant.scriptQualityReport?.score,
         scriptIssues: variant.scriptQualityReport?.issues,
+        firstThreeSecondsScore: variant.firstThreeSecondsScore ?? variant.scriptQualityReport?.firstThreeSecondsScore,
+        socialResponseScore: variant.socialResponseScore ?? variant.scriptQualityReport?.socialResponseScore,
         viralPotentialScore: variant.viralPotentialScore ?? variant.scriptQualityReport?.viralPotentialScore,
         viralCandidate: variant.viralCandidate,
         visualBeats,

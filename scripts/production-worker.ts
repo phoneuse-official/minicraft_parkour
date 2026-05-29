@@ -13,8 +13,7 @@ import {
   type ProductionStage,
   type ProductionTask,
 } from "@/lib/productionQueue";
-
-type CompanyId = "interviewcoder" | "cluely" | "luel";
+import type { CompanyId } from "@/config/brand";
 
 type QueueEntryDto = {
   candidate: {
@@ -44,6 +43,8 @@ type QueueEntryDto = {
     brandSafety?: "safe" | "review" | "blocked";
     brandSafetyReason?: string;
   };
+  statusByCompany?: Partial<Record<CompanyId, "new" | "bridge-rejected" | "generated" | "rendered" | "published" | "rejected" | "expired">>;
+  renderedVideos?: Partial<Record<CompanyId, Array<{ readyToPost?: boolean; publishScore?: number }>>>;
 };
 
 type ViralRewriteResponse =
@@ -63,9 +64,13 @@ type ViralRewriteResponse =
           score: number;
           readyToRender: boolean;
           issues: string[];
+          firstThreeSecondsScore?: number;
+          socialResponseScore?: number;
           viralPotentialScore?: number;
           viralCandidate?: boolean;
         };
+        firstThreeSecondsScore?: number;
+        socialResponseScore?: number;
         viralPotentialScore?: number;
         viralCandidate?: boolean;
       }>;
@@ -94,8 +99,15 @@ type GeneratePayload = {
       meaningfulVisualBeats?: number;
       genericCardCount?: number;
       brollQualityScore?: number;
+      brollDistribution?: {
+        totalDurationSec: number;
+      };
       maxVisualGapSeconds?: number;
       brollStyleWarnings?: string[];
+      openingVisualScore?: number;
+      openingVisualWarnings?: string[];
+      visualDiversityScore?: number;
+      visualDiversityWarnings?: string[];
     };
     captionCoverage?: {
       coveragePercent: number;
@@ -135,6 +147,19 @@ type RenderDonePayload = {
   fps?: number | null;
   warnings?: Array<{ code: string; message: string }>;
   postTextUrl?: string;
+  posterUrl?: string;
+  renderFrameQa?: {
+    qaScore: number;
+    bestCoverFrameId?: string;
+    bestCoverTimestampSec?: number;
+    issues: string[];
+    notes: string;
+    sampledFrames?: Array<{
+      frameId: string;
+      timestampSec: number;
+      url?: string;
+    }>;
+  };
   videoFilename?: string;
   keyword?: string;
 };
@@ -166,21 +191,28 @@ type WorkerPayloads = {
 };
 
 const BASE_URL =
-  process.env.PRODUCTION_WORKER_BASE_URL ?? process.env.AUTO_PRODUCE_BASE_URL ?? "http://localhost:3000";
+  process.env.PRODUCTION_WORKER_BASE_URL ?? process.env.AUTO_PRODUCE_BASE_URL ?? "http://127.0.0.1:3000";
 const WORKER_ID = `worker-${process.pid}-${Math.random().toString(36).slice(2, 7)}`;
 const POLL_MS = Number(process.env.PRODUCTION_WORKER_POLL_MS ?? 1200);
 const SOURCE_LOW_WATER = Number(process.env.PRODUCTION_SOURCE_LOW_WATER ?? 24);
 const SOURCE_REFILL_MS = Number(process.env.PRODUCTION_SOURCE_REFILL_MS ?? 120000);
+const SOURCE_SCRIPT_REVISION = process.env.PRODUCTION_SCRIPT_REVISION ?? "v20260512c";
+const SOURCE_MIN_SCORE = Number(process.env.PRODUCTION_SOURCE_MIN_SCORE ?? 58);
 const CONCURRENCY: Record<ProductionStage, number> = {
   source: Number(process.env.PRODUCTION_SOURCE_WORKERS ?? 1),
-  script: Number(process.env.PRODUCTION_SCRIPT_WORKERS ?? 3),
-  prepare: Number(process.env.PRODUCTION_PREPARE_WORKERS ?? 2),
+  script: Number(process.env.PRODUCTION_SCRIPT_WORKERS ?? 1),
+  prepare: Number(process.env.PRODUCTION_PREPARE_WORKERS ?? 1),
   render: Number(process.env.PRODUCTION_RENDER_WORKERS ?? 1),
-  upload: Number(process.env.PRODUCTION_UPLOAD_WORKERS ?? 2),
+  upload: Number(process.env.PRODUCTION_UPLOAD_WORKERS ?? 1),
 };
 
 function isTransientFetchFailure(message: string): boolean {
-  return /\b(fetch failed|econnreset|econnrefused|socket|network)\b/i.test(message);
+  return (
+    /\b(fetch failed|econnreset|econnrefused|socket|network|terminated|aborted|sse stream ended|body timeout)\b/i.test(message) ||
+    /esbuild/i.test(message) ||
+    /module build failed/i.test(message) ||
+    /service (was stopped|is no longer running)/i.test(message)
+  );
 }
 
 let stopping = false;
@@ -200,14 +232,35 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function fetchWithRetry(url: string, init: RequestInit, attempts = 3): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await fetch(url, init);
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts - 1) {
+        await sleep(1000 * (attempt + 1));
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
 async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(joinUrl(path), {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
-  });
+  let response: Response;
+  try {
+    response = await fetchWithRetry(joinUrl(path), {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init?.headers ?? {}),
+      },
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${path}: ${message}`);
+  }
   const text = await response.text();
   const data = text ? JSON.parse(text) as T & { error?: string } : {} as T & { error?: string };
   if (!response.ok) {
@@ -221,11 +274,17 @@ async function readSseUntilDone<T>(
   body: unknown,
   onProgress?: (progress: { progress?: number; stage?: string }) => void,
 ): Promise<T> {
-  const response = await fetch(joinUrl(path), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  let response: Response;
+  try {
+    response = await fetchWithRetry(joinUrl(path), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${path}: ${message}`);
+  }
   if (!response.ok || !response.body) {
     const text = await response.text().catch(() => "");
     let error = `HTTP ${response.status}`;
@@ -280,7 +339,80 @@ function slug(value: string): string {
 }
 
 function autoVariantId(entry: QueueEntryDto, sourceVariantId: string): string {
-  return `auto-${slug(entry.candidate.nativeId)}-${slug(sourceVariantId)}-1`;
+  return `auto-${slug(entry.candidate.nativeId)}-${slug(sourceVariantId)}-${slug(SOURCE_SCRIPT_REVISION)}-1`;
+}
+
+function materialRank(grade: QueueEntryDto["scores"]["materialGrade"]): number {
+  if (grade === "A") return 4;
+  if (grade === "B") return 3;
+  if (grade === "C") return 1;
+  if (grade === "D") return -2;
+  return 0;
+}
+
+function isUsableSourceCandidate(entry: QueueEntryDto, companyId: CompanyId): boolean {
+  const status = entry.statusByCompany?.[companyId] ?? "new";
+  if (
+    status === "bridge-rejected" ||
+    status === "rejected" ||
+    status === "rendered" ||
+    status === "published" ||
+    status === "expired"
+  ) {
+    return false;
+  }
+  if (entry.scores.brandSafety === "blocked") {
+    return false;
+  }
+  const alreadyReady = entry.renderedVideos?.[companyId]?.some(
+    (video) => video.readyToPost === true && (video.publishScore ?? 0) >= 70,
+  );
+  if (alreadyReady) {
+    return false;
+  }
+  const score = entry.scores.compositeScore[companyId] ?? 0;
+  const material = materialRank(entry.scores.materialGrade);
+  const text = `${entry.candidate.title ?? ""}\n${entry.candidate.text}`.toLowerCase();
+  const hasTechCareerAngle =
+    /\b(software|developer|engineer|engineering|coding|code|leetcode|algorithm|interview|onsite|online assessment|oa|recruiter|resume|linkedin|faang|google|amazon|meta|microsoft|apple|openai|anthropic|nvidia|ai|startup|tech|cs\b|computer science|intern|internship|new grad|job search|hiring|layoff|offer|salary negotiation|vibecoding|glassdoor|hacker news)\b/i.test(text);
+  const obviousNonTechCareer =
+    /\b(airline pilot|registered nurse|rn|rpn|retail|warehouse|bartender|server|cook|real estate agent)\b/i.test(text) &&
+    !/\b(software|developer|engineer|coding|tech|cs\b|computer science|ai|startup|interview)\b/i.test(text);
+  if (!hasTechCareerAngle || obviousNonTechCareer || isInternalWorkplaceOnlyInterviewCoderSource(text, companyId)) {
+    return false;
+  }
+  return score >= SOURCE_MIN_SCORE || (material >= 3 && score >= SOURCE_MIN_SCORE - 8);
+}
+
+function isInternalWorkplaceOnlyInterviewCoderSource(text: string, companyId: CompanyId): boolean {
+  if (companyId !== "interviewcoder") {
+    return false;
+  }
+  const directInterviewOrHiring =
+    /\b(coding interview|technical interview|interview|onsite|phone screen|recruiter screen|online assessment|oa\b|leetcode|hackerrank|codesignal|coderpad|system design|job search|job hunt|job market|applications?|resume|recruiter|hiring|hiring manager|ghost job|ghosted|offer|visa|h1b|internship|new grad|entry level|layoff|laid off|salary|compensation|faang|big tech|linkedin|openai|anthropic|nvidia|google|meta|amazon|microsoft|apple|databricks|stripe|uber|tech hiring|hiring freeze|ai replacing)\b/i.test(text);
+  if (directInterviewOrHiring) {
+    return false;
+  }
+  const internalWorkplace =
+    /\b(knowledge hoarding|hoard(?:ing)? knowledge|bus factor|tribal knowledge|silo(?:ed|s)?|job security|irreplaceable|team dependency|dependency on one person|manager|boss|coworker|colleague|workplace|office politics|performance review|standup|scrum|onboarding|sop|documentation|training|handoff|handover|off[- ]?clock|work[- ]?life balance|toxic workplace|promotion|promotion cycle|team lead|tech lead)\b/i.test(text);
+  return internalWorkplace;
+}
+
+function rankSourceCandidate(left: QueueEntryDto, right: QueueEntryDto, companyId: CompanyId): number {
+  const leftStatus = left.statusByCompany?.[companyId] ?? "new";
+  const rightStatus = right.statusByCompany?.[companyId] ?? "new";
+  const statusRank = (status: string) => {
+    if (status === "new") return 4;
+    if (status === "generated") return 3;
+    if (status === "bridge-rejected") return 2;
+    if (status === "rejected") return 1;
+    return 0;
+  };
+  return (
+    materialRank(right.scores.materialGrade) - materialRank(left.scores.materialGrade) ||
+    (right.scores.compositeScore[companyId] ?? 0) - (left.scores.compositeScore[companyId] ?? 0) ||
+    statusRank(rightStatus) - statusRank(leftStatus)
+  );
 }
 
 function candidateToPost(entry: QueueEntryDto) {
@@ -303,16 +435,93 @@ function candidateToPost(entry: QueueEntryDto) {
 
 function pickBestVariant(rewrite: Extract<ViralRewriteResponse, { kind: "accepted" }>): ViralVariant | null {
   const ready = rewrite.variants.filter(
-    (variant) => variant.readyToRender === true && variant.scriptQualityReport?.readyToRender === true,
+    (variant) =>
+      variant.readyToRender === true &&
+      variant.scriptQualityReport?.readyToRender === true &&
+      variant.viralCandidate === true,
   );
   if (ready.length === 0) return null;
   return [...ready].sort(
     (left, right) =>
       Number(right.viralCandidate === true) - Number(left.viralCandidate === true) ||
+      (right.firstThreeSecondsScore ?? right.scriptQualityReport?.firstThreeSecondsScore ?? 0) -
+        (left.firstThreeSecondsScore ?? left.scriptQualityReport?.firstThreeSecondsScore ?? 0) ||
+      (right.socialResponseScore ?? right.scriptQualityReport?.socialResponseScore ?? 0) -
+        (left.socialResponseScore ?? left.scriptQualityReport?.socialResponseScore ?? 0) ||
       (right.viralPotentialScore ?? right.scriptQualityReport?.viralPotentialScore ?? 0) -
         (left.viralPotentialScore ?? left.scriptQualityReport?.viralPotentialScore ?? 0) ||
       (right.scriptQualityReport?.score ?? 0) - (left.scriptQualityReport?.score ?? 0),
   )[0];
+}
+
+function summarizeVariantIssues(rewrite: Extract<ViralRewriteResponse, { kind: "accepted" }>): string {
+  const issues = rewrite.variants.flatMap((variant) => variant.scriptQualityReport?.issues ?? []);
+  const counts = new Map<string, number>();
+  for (const issue of issues) {
+    counts.set(issue, (counts.get(issue) ?? 0) + 1);
+  }
+  const summary = [...counts.entries()]
+    .sort((left, right) => right[1] - left[1])
+    .slice(0, 4)
+    .map(([issue, count]) => (count > 1 ? `${issue} x${count}` : issue));
+  return summary.length ? summary.join("; ") : "variants were below viral quality threshold";
+}
+
+function brollQualityGate(generatePayload: GeneratePayload): string[] {
+  const visualBeats = generatePayload.qualityReport?.visualBeats;
+  if (!visualBeats) {
+    return ["Missing B-roll quality report."];
+  }
+
+  const meaningful = visualBeats.meaningfulVisualBeats ?? visualBeats.resolved;
+  const totalDuration = visualBeats.brollDistribution?.totalDurationSec ?? 55;
+  const targetMeaningful = Math.max(4, Math.min(9, Math.ceil(totalDuration / 9)));
+  return [
+    visualBeats.resolved < targetMeaningful
+      ? `Quality visual beat gate failed: ${visualBeats.resolved}/${targetMeaningful} resolved.`
+      : "",
+    meaningful < targetMeaningful
+      ? `Quality meaningful visual gate failed: ${meaningful}/${targetMeaningful} meaningful.`
+      : "",
+    (visualBeats.genericCardCount ?? 0) > 0
+      ? `Generic B-roll cards are not allowed: ${visualBeats.genericCardCount}.`
+      : "",
+    (visualBeats.brollQualityScore ?? 100) < 75
+      ? `B-roll quality score too low: ${visualBeats.brollQualityScore}.`
+      : "",
+    (visualBeats.openingVisualScore ?? 100) < 65
+      ? `Opening visual score too low: ${visualBeats.openingVisualScore}.`
+      : "",
+    (visualBeats.visualDiversityScore ?? 100) < 50
+      ? `Visual diversity score too low: ${visualBeats.visualDiversityScore}.`
+      : "",
+    (visualBeats.maxVisualGapSeconds ?? 0) > 10
+      ? `B-roll max visual gap too large: ${visualBeats.maxVisualGapSeconds}s.`
+      : "",
+  ].filter(Boolean) as string[];
+}
+
+function isBlockingBrollStyleWarning(warning: string): boolean {
+  return !/^max visual gap\b/i.test(warning) && warning !== "visual beats are front-loaded";
+}
+
+function isBlockingRenderFrameQa(renderFrameQa: RenderDonePayload["renderFrameQa"]): boolean {
+  if (!renderFrameQa) {
+    return false;
+  }
+  if (renderFrameQa.qaScore < 60) {
+    return true;
+  }
+  const issueText = renderFrameQa.issues.join(" ");
+  if (/\b(blank|black|broken|missing|failed|unreadable|illegible)\b/i.test(issueText)) {
+    return true;
+  }
+  if (/\b(caption|captions)\b.{0,40}\b(face|faces)\b/i.test(issueText)) {
+    return true;
+  }
+  return renderFrameQa.qaScore < 65 &&
+    (/\b(caption|captions)\b.{0,40}\bb-?roll\b/i.test(issueText) ||
+      /\b(tiny|irrelevant)\b.{0,30}\bb-?roll\b/i.test(issueText));
 }
 
 function classifyRenderFailure(message: string): {
@@ -329,6 +538,9 @@ function classifyRenderFailure(message: string): {
     normalized.includes("could not load") ||
     normalized.includes("media loading failed") ||
     normalized.includes("timeout") ||
+    normalized.includes("terminated") ||
+    normalized.includes("aborted") ||
+    normalized.includes("sse stream ended") ||
     normalized.includes("background")
   ) {
     return { recoverable: true, reason: "asset-or-background" };
@@ -340,27 +552,44 @@ function qualityNotes(generatePayload: GeneratePayload, renderPayload: RenderDon
   const visualBeats = generatePayload.qualityReport?.visualBeats;
   const captionCoverage = generatePayload.qualityReport?.captionCoverage;
   const duplicateRisk = generatePayload.visualStyle?.duplicateRisk ?? generatePayload.qualityReport?.creativeDiversity?.duplicateRisk;
+  const blockingBrollStyleWarnings = visualBeats?.brollStyleWarnings?.filter(isBlockingBrollStyleWarning) ?? [];
+  const targetVisualBeats = visualBeats
+    ? Math.max(4, Math.min(9, Math.ceil((visualBeats.brollDistribution?.totalDurationSec ?? 55) / 9)))
+    : 0;
   return [
-    visualBeats && (visualBeats.meaningfulVisualBeats ?? visualBeats.resolved) < 3
-      ? `Quality meaningful visual warning: ${visualBeats.meaningfulVisualBeats ?? visualBeats.resolved}/3 meaningful`
+    ...brollQualityGate(generatePayload),
+    visualBeats && (visualBeats.meaningfulVisualBeats ?? visualBeats.resolved) < targetVisualBeats
+      ? `Quality meaningful visual warning: ${visualBeats.meaningfulVisualBeats ?? visualBeats.resolved}/${targetVisualBeats} meaningful`
       : "",
     visualBeats && (visualBeats.genericCardCount ?? 0) > 0
       ? `Generic B-roll card warning: ${visualBeats.genericCardCount} weak cards`
       : "",
-    visualBeats && (visualBeats.brollQualityScore ?? 100) < 65
+    visualBeats && (visualBeats.brollQualityScore ?? 100) < 75
       ? `B-roll quality warning: score ${visualBeats.brollQualityScore}`
       : "",
-    visualBeats && typeof visualBeats.maxVisualGapSeconds === "number" && visualBeats.maxVisualGapSeconds > 15
-      ? `B-roll distribution warning: ${Math.round(visualBeats.maxVisualGapSeconds)}s max visual gap`
+    blockingBrollStyleWarnings.length
+      ? `B-roll style warning: ${blockingBrollStyleWarnings.slice(0, 2).join(" ")}`
       : "",
-    visualBeats?.brollStyleWarnings?.length
-      ? `B-roll style warning: ${visualBeats.brollStyleWarnings.slice(0, 2).join(" ")}`
+    visualBeats && (visualBeats.openingVisualScore ?? 100) < 65
+      ? `Opening visual warning: score ${visualBeats.openingVisualScore}${visualBeats.openingVisualWarnings?.length ? ` (${visualBeats.openingVisualWarnings.slice(0, 2).join(" ")})` : ""}`
+      : "",
+    visualBeats && (visualBeats.visualDiversityScore ?? 100) < 50
+      ? `Visual diversity warning: score ${visualBeats.visualDiversityScore}${visualBeats.visualDiversityWarnings?.length ? ` (${visualBeats.visualDiversityWarnings.slice(0, 2).join(" ")})` : ""}`
+      : "",
+    isBlockingRenderFrameQa(renderPayload.renderFrameQa)
+      ? `Render frame QA warning: score ${renderPayload.renderFrameQa?.qaScore ?? "unknown"}${renderPayload.renderFrameQa?.issues.length ? ` (${renderPayload.renderFrameQa.issues.slice(0, 2).join(" ")})` : ""}`
       : "",
     captionCoverage && (captionCoverage.coveragePercent < 99 || captionCoverage.emptyCaptionSegments > 0)
       ? `Caption coverage warning: ${captionCoverage.coveragePercent}% coverage, ${captionCoverage.gapFrames} gap frames`
       : "",
     duplicateRisk?.level === "high"
       ? `Creative duplicate risk: ${duplicateRisk.reasons.slice(0, 2).join("; ")}`
+      : "",
+    (variant.firstThreeSecondsScore ?? variant.scriptQualityReport?.firstThreeSecondsScore ?? 100) < 65
+      ? `First 3 seconds warning: ${variant.firstThreeSecondsScore ?? variant.scriptQualityReport?.firstThreeSecondsScore}`
+      : "",
+    (variant.socialResponseScore ?? variant.scriptQualityReport?.socialResponseScore ?? 100) < 55
+      ? `Social response warning: ${variant.socialResponseScore ?? variant.scriptQualityReport?.socialResponseScore}`
       : "",
     (renderPayload.warnings?.length ?? 0) > 0
       ? renderPayload.warnings?.map((warning) => warning.message).join(" ")
@@ -401,23 +630,27 @@ async function handleSource(task: ProductionTask<WorkerPayloads["source"]>): Pro
     body: JSON.stringify({ resetQueue: task.payload.resetQueue === true }),
   });
   const queue = await jsonFetch<{ entries: QueueEntryDto[] }>(
-    `/api/discovery/queue?company=${job.companyId}&status=new&limit=150`,
+    `/api/discovery/queue?company=${job.companyId}&limit=200`,
   );
   let enqueued = 0;
-  for (const entry of queue.entries.slice(0, 100)) {
+  const candidates = queue.entries
+    .filter((entry) => isUsableSourceCandidate(entry, job.companyId))
+    .sort((left, right) => rankSourceCandidate(left, right, job.companyId))
+    .slice(0, 100);
+  for (const entry of candidates) {
     if (enqueueTask({
       jobId: task.jobId,
       stage: "script",
       payload: { entry },
-      uniqueKey: `${task.jobId}:script:${entry.candidate.id}`,
-      maxAttempts: 2,
+      uniqueKey: `${task.jobId}:script:${SOURCE_SCRIPT_REVISION}:${entry.candidate.id}`,
+      maxAttempts: 6,
     })) {
       enqueued += 1;
     }
   }
   appendProductionEvent(task.jobId, {
     stage: "source",
-    message: `Source worker enqueued ${enqueued} script candidates.`,
+    message: `Source worker enqueued ${enqueued}/${candidates.length} script candidates.`,
   });
   enqueueTask({
     jobId: task.jobId,
@@ -445,16 +678,16 @@ async function handleScript(task: ProductionTask<WorkerPayloads["script"]>): Pro
   });
   const rewrite = await jsonFetch<ViralRewriteResponse>("/api/social/transform", {
     method: "POST",
-    body: JSON.stringify({
-      companyId: job.companyId,
-      post: candidateToPost(entry),
-      candidateId: entry.candidate.id,
-      source: "discovery",
-      mode: "full",
-      intensity: "aggressive",
-      allowWeakBridge: false,
-    }),
-  });
+      body: JSON.stringify({
+        companyId: job.companyId,
+        post: candidateToPost(entry),
+        candidateId: entry.candidate.id,
+        source: "discovery",
+        mode: "full",
+        intensity: "aggressive",
+        allowWeakBridge: false,
+      }),
+    });
   if (rewrite.kind === "rejected") {
     const reason =
       rewrite.sourceQuality?.issues?.length
@@ -471,7 +704,7 @@ async function handleScript(task: ProductionTask<WorkerPayloads["script"]>): Pro
   }
   const variant = pickBestVariant(rewrite);
   if (!variant) {
-    const reason = "No ready-to-render script passed quality gate.";
+    const reason = `No ready-to-render script passed quality gate: ${summarizeVariantIssues(rewrite)}`;
     appendProductionEvent(task.jobId, {
       stage: "skip",
       candidateId: entry.candidate.id,
@@ -505,6 +738,17 @@ async function handlePrepare(task: ProductionTask<WorkerPayloads["prepare"]>): P
     title: entry.candidate.title,
     message: `${task.payload.enableBroll === false ? "Preparing no-B-roll props" : "Preparing TTS/B-roll/props"}: ${variantId}`,
   });
+  if (task.payload.enableBroll === false) {
+    const message = "Daily100 production cannot prepare a no-B-roll video.";
+    appendProductionEvent(task.jobId, {
+      stage: "skip",
+      candidateId: entry.candidate.id,
+      title: entry.candidate.title,
+      message,
+    });
+    skipTask(task.id, message);
+    return;
+  }
   const heartbeat = setInterval(() => heartbeatTask(task.id, WORKER_ID), 60_000);
   try {
     const generatePayload = await readSseUntilDone<GeneratePayload>("/api/generate", {
@@ -513,10 +757,22 @@ async function handlePrepare(task: ProductionTask<WorkerPayloads["prepare"]>): P
       sourceUrl: entry.candidate.url,
       postText: [entry.candidate.title, entry.candidate.text].filter(Boolean).join("\n\n"),
       variantId,
-      enableBroll: task.payload.enableBroll !== false,
+      enableBroll: true,
       sourcePlatform: entry.candidate.platform,
       creativeMode: "diverse",
     });
+    const brollIssues = brollQualityGate(generatePayload);
+    if (brollIssues.length > 0) {
+      const message = `Quality B-roll gate failed for ${variantId}: ${brollIssues.slice(0, 3).join(" ")}`;
+      appendProductionEvent(task.jobId, {
+        stage: "skip",
+        candidateId: entry.candidate.id,
+        title: entry.candidate.title,
+        message,
+      });
+      skipTask(task.id, message);
+      return;
+    }
     enqueueTask({
       jobId: task.jobId,
       stage: "render",
@@ -551,12 +807,13 @@ async function handleRender(task: ProductionTask<WorkerPayloads["render"]>): Pro
   });
   const heartbeat = setInterval(() => heartbeatTask(task.id, WORKER_ID), 60_000);
   try {
+    let lastRenderProgressPercent = -1;
     const renderPayload = await readSseUntilDone<RenderDonePayload>(
       "/api/render",
       {
         companyId: job.companyId,
         variantId,
-        quality: job.renderQuality ?? "draft",
+        quality: "final",
         title: variant.title,
         keyword: variant.keyword,
         script: variant.script,
@@ -566,12 +823,20 @@ async function handleRender(task: ProductionTask<WorkerPayloads["render"]>): Pro
       },
       (progress) => {
         if (typeof progress.progress === "number" && progress.progress > 0) {
+          const progressPercent = Math.round(progress.progress * 100);
+          if (
+            progressPercent < 100 &&
+            progressPercent < lastRenderProgressPercent + 3
+          ) {
+            return;
+          }
+          lastRenderProgressPercent = progressPercent;
           appendProductionEvent(task.jobId, {
             stage: "render",
             candidateId: entry.candidate.id,
             title: entry.candidate.title,
             progress: progress.progress,
-            message: `Render ${variantId}: ${Math.round(progress.progress * 100)}%`,
+            message: `Render ${variantId}: ${progressPercent}%`,
           });
         }
       },
@@ -591,11 +856,14 @@ async function handleRender(task: ProductionTask<WorkerPayloads["render"]>): Pro
       throw error;
     }
     if (classification.recoverable && !task.payload.retriedNoBroll) {
+      const retryKeepsBroll = true;
       appendProductionEvent(task.jobId, {
         stage: "retrying",
         candidateId: entry.candidate.id,
         title: entry.candidate.title,
-        message: `${variantId} render failed with ${classification.reason}. Re-preparing without B-roll.`,
+        message: retryKeepsBroll
+          ? `${variantId} render failed with ${classification.reason}. Re-preparing with fresh B-roll.`
+          : `${variantId} render failed with ${classification.reason}. Re-preparing without B-roll.`,
       });
       enqueueTask({
         jobId: task.jobId,
@@ -604,7 +872,7 @@ async function handleRender(task: ProductionTask<WorkerPayloads["render"]>): Pro
           entry,
           variant,
           variantId: `${variantId}-retry`,
-          enableBroll: false,
+          enableBroll: retryKeepsBroll,
           retriedNoBroll: true,
         },
         uniqueKey: `${task.jobId}:prepare:${variantId}:retry`,
@@ -617,6 +885,19 @@ async function handleRender(task: ProductionTask<WorkerPayloads["render"]>): Pro
   } finally {
     clearInterval(heartbeat);
   }
+}
+
+function isMissingDiscoveryCandidateError(error: unknown, candidateId: string): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return new RegExp(`Candidate\\s+${candidateId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+was not found`, "i").test(message);
+}
+
+function isNonBlockingDiscoveryDecisionError(error: unknown, candidateId: string): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    isMissingDiscoveryCandidateError(error, candidateId) ||
+    /discovery scan already in progress|discovery lock stayed busy|lock stayed busy/i.test(message)
+  );
 }
 
 async function patchRenderedDecision(params: {
@@ -632,41 +913,60 @@ async function patchRenderedDecision(params: {
   publishNotes: string[];
   driveMetadata?: Record<string, unknown>;
   publishingQueuedStatus: "not_applicable" | "requested" | "failed";
-}) {
-  await jsonFetch("/api/discovery/decision", {
-    method: "PATCH",
-    body: JSON.stringify({
+}): Promise<boolean> {
+  try {
+    await jsonFetch("/api/discovery/decision", {
+      method: "PATCH",
+      body: JSON.stringify({
+        candidateId: params.entry.candidate.id,
+        companyId: params.job.companyId,
+        decision: "rendered",
+        renderedVariantId: params.variantId,
+        renderedTitle: params.variant.title,
+        renderedCaption: params.variant.caption,
+        renderedDmTemplate: params.variant.dmTemplate,
+        publishScore: params.publishScore,
+        readyToPost: params.readyToPost,
+        publishNotes: params.publishNotes,
+        renderFps: params.renderPayload.fps ?? null,
+        renderWarnings: params.renderPayload.warnings ?? [],
+        posterUrl: params.renderPayload.posterUrl,
+        renderFrameQa: params.renderPayload.renderFrameQa,
+        keyword: params.renderPayload.keyword ?? params.variant.keyword,
+        scriptScore: params.variant.scriptQualityReport?.score,
+        scriptIssues: params.variant.scriptQualityReport?.issues,
+        firstThreeSecondsScore: params.variant.firstThreeSecondsScore ?? params.variant.scriptQualityReport?.firstThreeSecondsScore,
+        socialResponseScore: params.variant.socialResponseScore ?? params.variant.scriptQualityReport?.socialResponseScore,
+        viralPotentialScore: params.variant.viralPotentialScore ?? params.variant.scriptQualityReport?.viralPotentialScore,
+        viralCandidate: params.variant.viralCandidate,
+        visualBeats: params.generatePayload.qualityReport?.visualBeats,
+        captionCoverage: params.generatePayload.qualityReport?.captionCoverage,
+        profileSlot: params.generatePayload.visualStyle?.profileSlot ?? params.generatePayload.qualityReport?.creativeDiversity?.profileSlot,
+        backgroundId: params.generatePayload.visualStyle?.backgroundId ?? params.generatePayload.qualityReport?.creativeDiversity?.backgroundId,
+        creativeFingerprint: params.generatePayload.visualStyle?.creativeFingerprint ?? params.generatePayload.qualityReport?.creativeDiversity?.creativeFingerprint,
+        creativeDiversityScore: params.generatePayload.visualStyle?.creativeDiversityScore ?? params.generatePayload.qualityReport?.creativeDiversity?.creativeDiversityScore,
+        duplicateRisk: params.generatePayload.visualStyle?.duplicateRisk ?? params.generatePayload.qualityReport?.creativeDiversity?.duplicateRisk,
+        captionPreset: params.generatePayload.visualStyle?.captionPreset ?? params.generatePayload.qualityReport?.creativeDiversity?.layout,
+        characterPreset: params.generatePayload.visualStyle?.characterPreset ?? params.generatePayload.qualityReport?.creativeDiversity?.characterPreset,
+        brollStyle: params.generatePayload.visualStyle?.brollStyle ?? params.generatePayload.qualityReport?.creativeDiversity?.brollStyle,
+        publishingQueuedStatus: params.publishingQueuedStatus,
+        ...(params.driveMetadata ?? {}),
+      }),
+    });
+    return true;
+  } catch (error) {
+    if (!isNonBlockingDiscoveryDecisionError(error, params.entry.candidate.id)) {
+      throw error;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    appendProductionEvent(params.jobId, {
+      stage: "upload",
       candidateId: params.entry.candidate.id,
-      companyId: params.job.companyId,
-      decision: "rendered",
-      renderedVariantId: params.variantId,
-      renderedTitle: params.variant.title,
-      renderedCaption: params.variant.caption,
-      renderedDmTemplate: params.variant.dmTemplate,
-      publishScore: params.publishScore,
-      readyToPost: params.readyToPost,
-      publishNotes: params.publishNotes,
-      renderFps: params.renderPayload.fps ?? null,
-      renderWarnings: params.renderPayload.warnings ?? [],
-      keyword: params.variant.keyword,
-      scriptScore: params.variant.scriptQualityReport?.score,
-      scriptIssues: params.variant.scriptQualityReport?.issues,
-      viralPotentialScore: params.variant.viralPotentialScore ?? params.variant.scriptQualityReport?.viralPotentialScore,
-      viralCandidate: params.variant.viralCandidate,
-      visualBeats: params.generatePayload.qualityReport?.visualBeats,
-      captionCoverage: params.generatePayload.qualityReport?.captionCoverage,
-      profileSlot: params.generatePayload.visualStyle?.profileSlot ?? params.generatePayload.qualityReport?.creativeDiversity?.profileSlot,
-      backgroundId: params.generatePayload.visualStyle?.backgroundId ?? params.generatePayload.qualityReport?.creativeDiversity?.backgroundId,
-      creativeFingerprint: params.generatePayload.visualStyle?.creativeFingerprint ?? params.generatePayload.qualityReport?.creativeDiversity?.creativeFingerprint,
-      creativeDiversityScore: params.generatePayload.visualStyle?.creativeDiversityScore ?? params.generatePayload.qualityReport?.creativeDiversity?.creativeDiversityScore,
-      duplicateRisk: params.generatePayload.visualStyle?.duplicateRisk ?? params.generatePayload.qualityReport?.creativeDiversity?.duplicateRisk,
-      captionPreset: params.generatePayload.visualStyle?.captionPreset ?? params.generatePayload.qualityReport?.creativeDiversity?.layout,
-      characterPreset: params.generatePayload.visualStyle?.characterPreset ?? params.generatePayload.qualityReport?.creativeDiversity?.characterPreset,
-      brollStyle: params.generatePayload.visualStyle?.brollStyle ?? params.generatePayload.qualityReport?.creativeDiversity?.brollStyle,
-      publishingQueuedStatus: params.publishingQueuedStatus,
-      ...(params.driveMetadata ?? {}),
-    }),
-  });
+      title: params.entry.candidate.title,
+      message: `${params.variantId} rendered, but discovery queue metadata was skipped: ${message}`,
+    });
+    return false;
+  }
 }
 
 async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Promise<void> {
@@ -677,8 +977,35 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
     return;
   }
   const notes = qualityNotes(generatePayload, renderPayload, variant);
+  const resolvedKeyword = renderPayload.keyword ?? variant.keyword;
   const readyToPost = notes.length === 0 && variant.viralCandidate === true;
-  const publishScore = readyToPost ? 85 : 65;
+  const publishScore = readyToPost
+    ? 90
+    : Math.max(35, 72 - notes.length * 5 - (variant.viralCandidate === true ? 0 : 10));
+  if (!readyToPost) {
+    await patchRenderedDecision({
+      jobId: task.jobId,
+      job,
+      entry,
+      variant,
+      variantId,
+      generatePayload,
+      renderPayload,
+      readyToPost: false,
+      publishScore,
+      publishNotes: notes,
+      publishingQueuedStatus: "not_applicable",
+    });
+    appendProductionEvent(task.jobId, {
+      stage: "skip",
+      candidateId: entry.candidate.id,
+      title: entry.candidate.title,
+      message: `${variantId} failed production quality gate and was not counted: ${notes.slice(0, 3).join(" ")}`,
+    });
+    completeTask(task.id, { readyToPost: false, qualityRejected: true, notes });
+    return;
+  }
+
   await patchRenderedDecision({
     jobId: task.jobId,
     job,
@@ -713,7 +1040,7 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
         candidateId: entry.candidate.id,
         sourceUrl: entry.candidate.url,
         title: variant.title,
-        keyword: variant.keyword,
+        keyword: resolvedKeyword,
         caption: variant.caption,
         dmTemplate: variant.dmTemplate,
       }),

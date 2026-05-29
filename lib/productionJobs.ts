@@ -280,10 +280,22 @@ export async function startDaily100Job(options: Daily100Options): Promise<Produc
       !job.stopRequested,
   );
   if (activeJob) {
-    return activeJob;
+    const normalized = await updateProductionJob(activeJob.id, (job) =>
+      appendEvent(
+        {
+          ...job,
+          productionMode: "quality",
+          renderQuality: "final",
+        },
+        { stage: "job", message: "Daily100 normalized to compact 55-70s final-quality required-B-roll mode." },
+      ),
+    );
+    return normalized ?? activeJob;
   }
 
   const timestamp = nowIso();
+  const productionMode: AutoProduceMode = "quality";
+  const renderQuality = "final" as const;
   const targetVideos = clampInt(options.targetVideos, 100, 1, 150);
   const batchSize = clampInt(options.batchSize, 5, 1, 5);
   const maxBatches = clampInt(
@@ -297,8 +309,8 @@ export async function startDaily100Job(options: Daily100Options): Promise<Produc
     kind: "daily100",
     status: "running",
     companyId: options.companyId,
-    productionMode: options.productionMode,
-    renderQuality: options.renderQuality ?? "draft",
+    productionMode,
+    renderQuality,
     targetVideos,
     batchSize,
     maxBatches,
@@ -316,16 +328,13 @@ export async function startDaily100Job(options: Daily100Options): Promise<Produc
     preparedQueueCount: 0,
     renderQueueCount: 0,
     failureSummary: [],
-    lastMessage:
-      options.productionMode === "quality" && (options.renderQuality ?? "draft") === "draft"
-        ? "Daily100 started in Production100 mode."
-        : `Daily100 started in ${options.productionMode === "quality" ? "Quality5" : "Fast5"} mode.`,
+    lastMessage: "Daily100 started in compact 55-70s Production100 mode with required B-roll and final renders.",
     batches: [],
     recentEvents: [
       {
         timestamp,
         stage: "job",
-        message: `Daily100 started. Target ${targetVideos} videos, ${batchSize} per batch.`,
+        message: `Daily100 started. Target ${targetVideos} compact 55-70s videos, ${batchSize} per batch.`,
       },
     ],
     errors: [],
@@ -442,8 +451,8 @@ async function runDaily100Job(jobId: string, baseUrl: string): Promise<void> {
         maxRenders: targetRenders,
         scanFirst: batchNumber === 1 ? job.scanFirst : true,
         scanResetFirst: batchNumber === 1 ? job.scanFirst : false,
-        renderQuality: job.renderQuality ?? "draft",
-        productionMode: job.productionMode,
+        renderQuality: "final",
+        productionMode: "quality",
         onProgress: async (event) => {
           const shouldPersist =
             Date.now() - lastPersistMs > 2500 ||
